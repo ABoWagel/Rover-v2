@@ -1,0 +1,19 @@
+# PlatformIO build artifacts and downloaded dependencies
+.pio/
+
+# VS Code local workspace and IntelliSense cache
+.vscode/
+
+# Compiled binaries and object files
+*.o
+*.elf
+*.bin
+*.map
+
+# Local credentials (e.g., Wi-Fi SSID/passwords)
+*secrets*.h
+*secrets*.hpp
+
+# OS-generated files
+.DS_Store
+Thumbs.db

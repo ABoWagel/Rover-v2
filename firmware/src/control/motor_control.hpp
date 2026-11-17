@@ -1,5 +1,5 @@
 #pragma once
-#include "dc_motor_driver.hpp"
+#include "drivers/dc_motor/dc_motor_driver.hpp"
 #include <cstdint>
 
 class MotorController 

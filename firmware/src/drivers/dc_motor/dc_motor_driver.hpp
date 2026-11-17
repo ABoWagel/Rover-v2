@@ -1,5 +1,7 @@
 #pragma once
 #include <cstdint>
+#include <driver/ledc.h>
+#include <esp_attr.h>
 
 class MotorDriver 
 {
@@ -10,7 +12,16 @@ class MotorDriver
         uint8_t encPinA;
         uint8_t encPinB;
 
-        volatile long motorPosition;
+        ledc_channel_t ledcChannel;
+        static uint8_t nextChannelIndex;
+        static bool timerInitialized;
+
+        volatile int32_t motorPosition = 0;
+        volatile uint8_t prevEncState = 0;
+
+        static void IRAM_ATTR encoderISR(void* arg);
+        inline uint8_t IRAM_ATTR readEncoderState() const;
+
     public:
         // Initializes GPIO pins for motor direction, configures PWM channel/frequency, and attaches encoder pins/interrupts.
         MotorDriver(uint8_t pwmPin, uint8_t dirPinA, uint8_t dirPinB, uint8_t encPinA, uint8_t encPinB);
@@ -28,7 +39,7 @@ class MotorDriver
         void coast();
 
         // Returns the cumulative signed quadrature encoder tick count since initialization or last reset.
-        int64_t getTicks() const;
+        int32_t getTicks() const;
 
         // Resets the internal hardware/software encoder tick counter to zero.
         void resetTicks();

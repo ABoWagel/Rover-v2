@@ -15,6 +15,7 @@ namespace Pins {
     constexpr MotorPins REAR_LEFT   = {.pwm = 0, .dirA = 0, .dirB = 0, .encA = 0, .encB = 0};
     constexpr MotorPins REAR_RIGHT  = {.pwm = 0, .dirA = 0, .dirB = 0, .encA = 0, .encB = 0};
 
+    constexpr uint8_t PIN_GRIPPER_SERVO = 18;
     // Add additional pin definitions for other peripherals (sensors, LEDs, etc.) as needed.
 
 }

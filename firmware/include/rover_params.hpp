@@ -22,3 +22,4 @@ namespace RoverParams
     constexpr float GRIPPER_CLOSED_WIDTH_MM = 0.0f;
     constexpr uint16_t GRIPPER_STEP_DELAY_MS = 15;
 }
+

@@ -1,4 +1,4 @@
-#include "servo_motor_driver.hpp"
+#include "./servo_motor_driver.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -65,12 +65,10 @@ bool ServoMotorDriver::init()
 }
 
 // ---------- Conversion ----------
-// logical angle -> (invert) -> (+trim) -> clamp to angle span -> pulse
+// angle -> clamp to angle span -> pulse
 uint16_t ServoMotorDriver::angleToPulseUs(float degrees) const
 {
-    float physical = cfg.inverted ? (cfg.minAngleDeg + cfg.maxAngleDeg - degrees) : degrees;
-    physical += cfg.trimDeg;
-    physical = std::clamp(physical, cfg.minAngleDeg, cfg.maxAngleDeg);
+    const float physical = std::clamp(degrees, cfg.minAngleDeg, cfg.maxAngleDeg);
 
     const float t = (physical - cfg.minAngleDeg) / (cfg.maxAngleDeg - cfg.minAngleDeg);
     return (uint16_t)lroundf(cfg.minPulseUs + t * (cfg.maxPulseUs - cfg.minPulseUs));
@@ -81,9 +79,7 @@ float ServoMotorDriver::pulseUsToAngle(uint16_t us) const
     us = std::clamp(us, cfg.minPulseUs, cfg.maxPulseUs);
 
     const float t = (float)(us - cfg.minPulseUs) / (float)(cfg.maxPulseUs - cfg.minPulseUs);
-    float physical = cfg.minAngleDeg + t * (cfg.maxAngleDeg - cfg.minAngleDeg);
-    physical -= cfg.trimDeg;
-    return cfg.inverted ? (cfg.minAngleDeg + cfg.maxAngleDeg - physical) : physical;
+    return cfg.minAngleDeg + t * (cfg.maxAngleDeg - cfg.minAngleDeg);
 }
 
 // ---------- Output ----------
@@ -160,11 +156,5 @@ void ServoMotorDriver::setPulseRange(uint16_t minUs, uint16_t maxUs)
     if (maxUs <= minUs) return;
     cfg.minPulseUs = minUs;
     cfg.maxPulseUs = maxUs;
-    reapply();
-}
-
-void ServoMotorDriver::setTrim(float trim)
-{
-    cfg.trimDeg = trim;
     reapply();
 }

@@ -17,13 +17,10 @@ struct ServoConfig
     float minAngleDeg = 0.0f;
     float maxAngleDeg = 180.0f;
 
-    // Software safety limits in the logical angle space (e.g. keep an arm joint inside its
-    // mechanical range). Default = no extra limit (full angle span is used).
+    // Software safety limits in the servo angle space (e.g. keep an arm joint inside its
+    // mechanical range). Direction/zero offsets are handled by the caller (ArmControl). Default = no extra limit (full angle span is used).
     float limitMinDeg = -1.0e9f;
     float limitMaxDeg =  1.0e9f;
-
-    bool  inverted = false;   // flips direction: logical 0 -> physical max
-    float trimDeg  = 0.0f;    // mechanical zero offset added to the physical angle
 
     // LEDC resources. channel = -1 -> auto-assigned at init() from the TOP (7, 6, 5, ...),
     // leaving the low channels to MotorDriver. Set explicitly for deterministic wiring.
@@ -91,5 +88,4 @@ class ServoMotorDriver
         float maxLimitDeg() const;
         void  setAngleLimits(float minDeg, float maxDeg);
         void  setPulseRange(uint16_t minPulseUs, uint16_t maxPulseUs);
-        void  setTrim(float trimDeg);
 };

@@ -30,7 +30,7 @@ class GripperControl
         void close();
         void toggle();
         void moveToWidth(float mm);        // any width between closed and open
-        void moveToAngle(int angle);       // raw angle (0-180), for calibration
+        void moveToAngle(int angle);       // raw signed servo angle (e.g. -90..+90), for calibration
         void update(uint32_t nowMs);       // call every loop with current time in ms
 
         float width()       const;

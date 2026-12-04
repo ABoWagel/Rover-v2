@@ -2,17 +2,17 @@
 #include <Arduino.h>
 #include <driver/ledc.h>
 
-#define LEDC_TIMER        LEDC_TIMER_0
-#define LEDC_MODE         LEDC_LOW_SPEED_MODE
-#define LEDC_DUTY_RES     LEDC_TIMER_10_BIT // 10-bit resolution
-#define LEDC_MAX_DUTY     ((1 << LEDC_DUTY_RES) - 1)
-#define LEDC_FREQUENCY    (20000)            // 20 kHz
+#define LEDC_TIMER LEDC_TIMER_0
+#define LEDC_MODE LEDC_LOW_SPEED_MODE
+#define LEDC_DUTY_RES LEDC_TIMER_10_BIT // 10-bit resolution
+#define LEDC_MAX_DUTY ((1 << LEDC_DUTY_RES) - 1)
+#define LEDC_FREQUENCY (20000) // 20 kHz
 
 uint8_t MotorDriver::nextChannelIndex = 0;
 bool MotorDriver::timerInitialized = false;
 
 MotorDriver::MotorDriver(uint8_t pwmPin, uint8_t dirPinA, uint8_t dirPinB, uint8_t encPinA, uint8_t encPinB)
-    : pwmPin(pwmPin), dirPinA(dirPinA), dirPinB(dirPinB), encPinA(encPinA), encPinB(encPinB) 
+    : pwmPin(pwmPin), dirPinA(dirPinA), dirPinB(dirPinB), encPinA(encPinA), encPinB(encPinB)
 {
     ledcChannel = static_cast<ledc_channel_t>(nextChannelIndex++);
 }
@@ -25,13 +25,14 @@ void MotorDriver::init()
     digitalWrite(dirPinA, LOW);
     digitalWrite(dirPinB, LOW);
 
-    if(!timerInitialized) {
+    if (!timerInitialized)
+    {
         ledc_timer_config_t ledc_timer = {
-            .speed_mode      = LEDC_MODE,
+            .speed_mode = LEDC_MODE,
             .duty_resolution = LEDC_DUTY_RES,
-            .timer_num       = LEDC_TIMER,
-            .freq_hz         = LEDC_FREQUENCY,
-            .clk_cfg         = LEDC_AUTO_CLK,
+            .timer_num = LEDC_TIMER,
+            .freq_hz = LEDC_FREQUENCY,
+            .clk_cfg = LEDC_AUTO_CLK,
         };
         ledc_timer_config(&ledc_timer);
         timerInitialized = true;
@@ -39,17 +40,16 @@ void MotorDriver::init()
 
     // Configure the LEDC channel
     ledc_channel_config_t ledc_channel = {
-        .gpio_num   = pwmPin,
+        .gpio_num = pwmPin,
         .speed_mode = LEDC_MODE,
-        .channel    = ledcChannel,
-        .timer_sel  = LEDC_TIMER,
-        .duty       = 0,
-        .hpoint     = 0,
+        .channel = ledcChannel,
+        .timer_sel = LEDC_TIMER,
+        .duty = 0,
+        .hpoint = 0,
     };
     ledc_channel_config(&ledc_channel);
 
     setDutyCycle(0.0f); // Start with motor stopped
-
 
     pinMode(encPinA, INPUT_PULLUP);
     pinMode(encPinB, INPUT_PULLUP);
@@ -65,16 +65,23 @@ void MotorDriver::init()
 
 void MotorDriver::setDutyCycle(float dutyCycle)
 {
-    if(dutyCycle > 100.0f) dutyCycle = 100.0f;
-    if(dutyCycle < -100.0f) dutyCycle = -100.0f;
+    if (dutyCycle > 100.0f)
+        dutyCycle = 100.0f;
+    if (dutyCycle < -100.0f)
+        dutyCycle = -100.0f;
 
-    if(dutyCycle > 0) {
+    if (dutyCycle > 0)
+    {
         digitalWrite(dirPinA, HIGH);
         digitalWrite(dirPinB, LOW);
-    } else if(dutyCycle < 0) {
+    }
+    else if (dutyCycle < 0)
+    {
         digitalWrite(dirPinA, LOW);
         digitalWrite(dirPinB, HIGH);
-    } else {
+    }
+    else
+    {
         brake();
         return;
     }
@@ -110,5 +117,5 @@ void MotorDriver::resetTicks()
     motorPosition = 0;
 }
 
-inline uint8_t IRAM_ATTR MotorDriver::readEncoderState() const {}
-void IRAM_ATTR MotorDriver::encoderISR(void* arg) {}
+inline uint8_t IRAM_ATTR MotorDriver::readEncoderState() const { return 0; }
+void IRAM_ATTR MotorDriver::encoderISR(void *arg) {}

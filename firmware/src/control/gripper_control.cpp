@@ -45,7 +45,13 @@ void GripperControl::close()  { moveToWidth(closedWidthMm); }
 void GripperControl::toggle() { isOpen() ? close() : open(); }
 
 void GripperControl::moveToWidth(float mm)  { targetAngle = angleForWidth(mm); }
-void GripperControl::moveToAngle(int angle) { targetAngle = std::clamp(angle, 0, 180); }
+// Raw angle in the servo's own (signed) angle space; the driver's limits decide what is allowed.
+void GripperControl::moveToAngle(int angle)
+{
+    const int lo = (int)std::ceil(servo.minLimitDeg());
+    const int hi = (int)std::floor(servo.maxLimitDeg());
+    targetAngle = std::clamp(angle, lo, hi);
+}
 
 float GripperControl::width() const       { return widthForAngle(currentAngle); }
 float GripperControl::targetWidth() const { return widthForAngle(targetAngle); }

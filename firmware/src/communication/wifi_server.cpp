@@ -1,8 +1,8 @@
 #include "wifi_server.hpp"
 #include <WiFi.h>
-#include <cmath>
 #include <cstdio>
-#include <cstdlib>
+#include <cstring>
+#include "api_json.hpp"
 #include "web_ui_html.hpp"
 
 WifiServer::WifiServer(uint16_t port) : server(port) {}
@@ -11,38 +11,115 @@ bool WifiServer::beginAccessPoint(const char* ssid, const char* password)
 {
     WiFi.mode(WIFI_AP);
     if (!WiFi.softAP(ssid, password)) return false;
-
-    server.on("/",                    HTTP_GET,  [this]() { handleRoot(); });
-    server.on("/api/gripper/status",  HTTP_GET,  [this]() { handleGripperStatus(); });
-    server.on("/api/gripper/width",   HTTP_POST, [this]() { handleGripperWidth(); });
-    server.onNotFound([this]() { server.send(404, "text/plain", "not found"); });
+    registerRoutes();
     server.begin();
     return true;
 }
 
-void WifiServer::handleClient() { server.handleClient(); }
-
-void WifiServer::handleRoot()
+void WifiServer::registerRoutes()
 {
-    server.send(200, "text/html", WEB_UI_HTML);
+    server.on("/",                      HTTP_GET,  [this]() { handleRoot(); });
+    server.on("/api/status",            HTTP_GET,  [this]() { handleStatus(); });
+    server.on("/api/gripper/status",    HTTP_GET,  [this]() { handleGripperStatus(); });
+    server.on("/api/gripper/width",     HTTP_POST, [this]() { handleGripperWidth(); });
+    server.on("/api/arm/joint",         HTTP_POST, [this]() { handleArmJoint(); });
+    server.on("/api/arm/base",          HTTP_POST, [this]() { handleArmBase(); });
+    server.on("/api/arm/horizontal",    HTTP_POST, [this]() { handleArmHorizontal(); });
+    server.on("/api/arm/vertical",      HTTP_POST, [this]() { handleArmVertical(); });
+    server.on("/api/arm/preset",        HTTP_POST, [this]() { handleArmPreset(); });
+    server.on("/api/estop",             HTTP_POST, [this]() { handleEstop(true); });
+    server.on("/api/estop/reset",       HTTP_POST, [this]() { handleEstop(false); });
+    server.on("/api/chassis/drive",     HTTP_POST, [this]() { handleNotImplemented(); });
+    server.on("/api/chassis/rotate",    HTTP_POST, [this]() { handleNotImplemented(); });
+    server.on("/api/auto/start",        HTTP_POST, [this]() { handleNotImplemented(); });
+    server.onNotFound([this]() { sendError(404, "NOT_FOUND"); });
 }
 
+void WifiServer::handleClient() { server.handleClient(); }
+
+// ---------------------------------------------------------------------------------------------
+//  Helpers
+// ---------------------------------------------------------------------------------------------
+void WifiServer::sendError(int http, const char* name)
+{
+    ApiResult r; r.http = http; r.error = name;
+    sendResult(r);
+}
+
+void WifiServer::sendResult(const ApiResult& r)
+{
+    server.sendHeader("Cache-Control", "no-store");
+    if (r.http == 200) { server.send(200, "application/json", "{\"ok\":true}"); return; }
+
+    char buf[160];
+    if (buildErrorJson(buf, sizeof(buf), r) < 0) std::snprintf(buf, sizeof(buf), "{\"error\":\"ERROR\"}");
+    server.send(r.http, "application/json", buf);
+}
+
+bool WifiServer::motionAllowed()
+{
+    if (!estop) return true;
+    sendError(409, "ESTOP_ACTIVE");
+    return false;
+}
+
+bool WifiServer::floatArg(const char* name, float& out, bool& present)
+{
+    present = server.hasArg(name);
+    if (!present) return true;
+    const String text = server.arg(name);
+    if (parseFloatStrict(text.c_str(), out)) return true;
+    sendError(400, "INVALID_ARGUMENT");
+    return false;
+}
+
+bool WifiServer::requiredFloat(const char* name, float& out)
+{
+    bool present = false;
+    if (!floatArg(name, out, present)) return false;
+    if (!present) { sendError(400, "MISSING_ARGUMENT"); return false; }
+    return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+//  Page and status
+// ---------------------------------------------------------------------------------------------
+void WifiServer::handleRoot()
+{
+    server.sendHeader("Cache-Control", "no-store");
+    server.send_P(200, "text/html; charset=utf-8", WEB_UI_HTML);
+}
+
+void WifiServer::handleStatus()
+{
+    StatusSnapshot s;
+    s.estop = estop;
+    if (gripperStatus) { s.hasGripper = true; s.gripper = gripperStatus(); }
+    if (armStatus)
+    {
+        const bool limits = server.hasArg("lim") && std::strcmp(server.arg("lim").c_str(), "1") == 0;
+        s.arm    = armStatus(limits);        // the limit search only runs when the page asks for it
+        s.hasArm = s.arm.valid;
+    }
+
+    char buf[640];
+    if (buildStatusJson(buf, sizeof(buf), s) < 0) { sendError(500, "STATUS_TOO_LARGE"); return; }
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "application/json", buf);
+}
+
+// ---------------------------------------------------------------------------------------------
+//  Gripper (unchanged behaviour, now also refused while e-stop is latched)
+// ---------------------------------------------------------------------------------------------
 void WifiServer::handleGripperStatus() { sendGripperJson(); }
 
 void WifiServer::handleGripperWidth()
 {
-    if (!gripperSet) { server.send(503, "application/json", "{\"error\":\"gripper not available\"}"); return; }
-    if (!server.hasArg("mm")) { server.send(400, "application/json", "{\"error\":\"missing mm\"}"); return; }
+    if (!gripperSet) { sendError(503, "GRIPPER_NOT_AVAILABLE"); return; }
+    if (!motionAllowed()) return;
 
-    // toFloat() turns garbage into 0.0 (= "close the gripper"), so parse strictly instead.
-    const String text = server.arg("mm");
-    char* end = nullptr;
-    const float mm = strtof(text.c_str(), &end);
-    if (end == text.c_str() || *end != '\0' || !std::isfinite(mm))
-    {
-        server.send(400, "application/json", "{\"error\":\"mm must be a number\"}");
-        return;
-    }
+    float mm = 0;
+    if (!requiredFloat("mm", mm)) return;
 
     gripperSet(mm);          // GripperControl clamps it to [closed, open]
     sendGripperJson();
@@ -50,13 +127,76 @@ void WifiServer::handleGripperWidth()
 
 void WifiServer::sendGripperJson()
 {
-    if (!gripperStatus) { server.send(503, "application/json", "{\"error\":\"gripper not available\"}"); return; }
+    if (!gripperStatus) { sendError(503, "GRIPPER_NOT_AVAILABLE"); return; }
 
     const GripperStatus s = gripperStatus();
     char buf[160];
-    snprintf(buf, sizeof(buf),
-             "{\"width\":%.1f,\"target\":%.1f,\"min\":%.1f,\"max\":%.1f,\"angle\":%d,\"moving\":%s}",
-             s.widthMm, s.targetMm, s.minMm, s.maxMm, s.angle, s.moving ? "true" : "false");
+    std::snprintf(buf, sizeof(buf),
+                  "{\"width\":%.1f,\"target\":%.1f,\"min\":%.1f,\"max\":%.1f,\"angle\":%d,\"moving\":%s}",
+                  s.widthMm, s.targetMm, s.minMm, s.maxMm, s.angle, s.moving ? "true" : "false");
     server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json", buf);
 }
+
+// ---------------------------------------------------------------------------------------------
+//  Arm
+// ---------------------------------------------------------------------------------------------
+void WifiServer::handleArmJoint()
+{
+    if (!armJoint) { sendError(503, "ARM_NOT_AVAILABLE"); return; }
+    if (!motionAllowed()) return;
+
+    float sh = 0, el = 0; bool hasSh = false, hasEl = false;
+    if (!floatArg("sh", sh, hasSh) || !floatArg("el", el, hasEl)) return;
+    sendResult(armJoint(hasSh, sh, hasEl, el));
+}
+
+void WifiServer::handleArmBase()
+{
+    if (!armBase) { sendError(503, "ARM_NOT_AVAILABLE"); return; }
+    if (!motionAllowed()) return;
+    float deg = 0;
+    if (!requiredFloat("deg", deg)) return;
+    sendResult(armBase(deg));
+}
+
+void WifiServer::handleArmHorizontal()
+{
+    if (!armHorizontal) { sendError(503, "ARM_NOT_AVAILABLE"); return; }
+    if (!motionAllowed()) return;
+    float x = 0;
+    if (!requiredFloat("x", x)) return;
+    sendResult(armHorizontal(x));
+}
+
+void WifiServer::handleArmVertical()
+{
+    if (!armVertical) { sendError(503, "ARM_NOT_AVAILABLE"); return; }
+    if (!motionAllowed()) return;
+    float z = 0;
+    if (!requiredFloat("z", z)) return;
+    sendResult(armVertical(z));
+}
+
+void WifiServer::handleArmPreset()
+{
+    if (!armPreset) { sendError(503, "ARM_NOT_AVAILABLE"); return; }
+    if (!motionAllowed()) return;
+    float i = 0;
+    if (!requiredFloat("i", i)) return;
+    if (i != (float)(int)i) { sendError(400, "INVALID_ARGUMENT"); return; }     // whole numbers only
+    sendResult(armPreset((int)i));
+}
+
+// ---------------------------------------------------------------------------------------------
+//  Software stop latch. While latched every motion command is refused (409). Reset does NOT resume
+//  anything: the arm stays where it stopped until a new command arrives.
+// ---------------------------------------------------------------------------------------------
+void WifiServer::handleEstop(bool latch)
+{
+    estop = latch;
+    if (estopFn) estopFn(latch);
+    sendResult(ApiResult{});
+}
+
+void WifiServer::handleNotImplemented() { sendError(501, "CHASSIS_NOT_IMPLEMENTED"); }

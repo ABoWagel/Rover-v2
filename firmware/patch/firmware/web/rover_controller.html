@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Rover Control</title>
+<style>
+:root{--bg:#080b12;--pn:#0f1623;--ph:#0c121d;--ln:#1b2535;--bt:#161e2d;--bl:#27324a;--tx:#fff;--mu:#9aa6bb;--ac:#1fd6a9;--tg:#ffb347;--rd:#ff4d5e;color-scheme:dark}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(120% 120% at 50% 0,#0e1524,#070a10);color:var(--tx);font:500 clamp(11px,2.1dvh,17px)/1.2 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;user-select:none;-webkit-user-select:none;overscroll-behavior:none}
+.ic{width:1.6em;height:1.6em;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+header{height:9.6dvh;min-height:40px;display:flex;align-items:center;gap:2dvh;padding:0 2.2dvh;border-bottom:1px solid var(--bl)}
+header .logo{width:4.6dvh;height:4.6dvh;color:var(--ac)}
+header h1{margin:0;font-size:clamp(16px,4dvh,34px);font-weight:600;letter-spacing:.2px}
+.sp{flex:1}
+.hb{min-height:0;height:5.4dvh;min-width:12dvh;padding:0 1.6dvh;font-weight:800;letter-spacing:.5px;font-size:clamp(11px,2.2dvh,16px)}
+#start{background:#0e3b33;border-color:var(--ac);color:#bff7e8}
+.stop{position:relative;overflow:hidden;background:#40111a;border-color:var(--rd);color:#ffd5d9}
+.stop u{position:absolute;inset:0 auto 0 0;width:0;background:#ff4d5e99;transition:width 0s}
+.stop.hold u{width:100%;transition:width .6s linear}.stop span{position:relative}
+.st{display:flex;align-items:center;gap:.8dvh;color:var(--ac);font-weight:600;font-size:clamp(12px,2.8dvh,22px)}
+.dot{width:1.5dvh;height:1.5dvh;border-radius:50%;background:var(--rd)}.on .dot{background:var(--ac);box-shadow:0 0 8px var(--ac)}.wait{color:var(--tg)}.wait .dot{background:var(--tg)}
+#mode{display:none;padding:.4dvh 1.2dvh;border-radius:99px;background:#0e3b33;font-size:clamp(10px,2dvh,15px);font-weight:700}
+.vr{width:1px;height:5dvh;background:var(--bl)}
+.bat{display:flex;align-items:center;gap:.9dvh;color:var(--ac);font-weight:600;font-size:clamp(12px,2.8dvh,22px)}
+.bi{flex:none;min-width:30px;min-height:15px;width:4.4dvh;height:2.3dvh;border:2px solid currentColor;border-radius:4px;padding:2px;position:relative}.bi:after{content:"";position:absolute;right:-5px;top:25%;height:50%;width:3px;background:currentColor;border-radius:0 2px 2px 0}
+.bi u{display:block;height:100%;background:currentColor;border-radius:2px;width:0}
+main{display:grid;grid-template-columns:537fr 362fr 702fr;gap:1.1vw;padding:1.2dvh 1.1vw;height:100%}
+.p{background:var(--pn);border:1px solid var(--ln);border-radius:1.8dvh;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden}
+.ph{height:8.6dvh;min-height:34px;display:flex;align-items:center;gap:1.2dvh;padding:0 2dvh;background:var(--ph);flex:none}
+.ph .ic{width:4.2dvh;height:4.2dvh;color:#b9c4dc}.ph h2{margin:0;font-size:clamp(14px,3.5dvh,28px);font-weight:600;flex:1;white-space:nowrap}
+.why{font-size:clamp(9px,1.7dvh,13px);color:var(--tg);font-weight:600;text-align:right;line-height:1.1}
+.pb{flex:1;min-height:0;display:flex;flex-direction:column;padding:1.6dvh 2dvh;gap:1.2dvh}
+hr{border:0;border-top:1px solid var(--ln);margin:0;width:100%;flex:none}
+.lock{opacity:.4;pointer-events:none}
+button{font:inherit;color:var(--tx);background:var(--bt);border:1px solid var(--bl);border-radius:1.6dvh;min-height:40px;padding:0 1dvh;cursor:pointer;touch-action:manipulation}
+button:active{background:#212c42}button:disabled{opacity:.4}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+/* chassis */
+.top{display:flex;align-items:center;justify-content:space-between;gap:2dvh;flex:1.5;min-height:0}
+.dw{display:flex;flex-direction:column;align-items:center;height:100%;min-height:0;gap:.3dvh;flex:1;min-width:0}.dr{position:relative;flex:1;min-height:0;width:100%}
+.hl{font-weight:600;font-size:clamp(11px,2.5dvh,20px);white-space:nowrap}.hl i{font-style:normal;color:var(--tg)}
+.dial{position:absolute;inset:0;margin:auto;height:100%;width:auto;max-width:100%;aspect-ratio:1;touch-action:none}
+.qg{display:grid;grid-template-columns:1fr 1fr;gap:1.4dvh;align-content:center;flex:1;max-width:48%;height:100%;max-height:36dvh}
+.qg button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.4dvh;font-weight:600;font-size:clamp(11px,2.4dvh,19px);padding:0}.qg .ic{width:3.4dvh;height:3.4dvh}
+.jw{flex:1.8;min-height:0;display:flex;justify-content:center}
+.pad{position:relative;height:100%;max-width:100%;aspect-ratio:1;border-radius:50%;border:2px solid #2b3650;background:radial-gradient(circle,#141c2c 38%,#0f1523 62%,#121a29);touch-action:none;box-shadow:inset 0 0 3dvh #0006}
+.pad:before{content:"";position:absolute;inset:16%;border-radius:50%;border:1px solid #1d2638}
+.pad s{position:absolute;color:#4b5873;text-decoration:none;font-size:clamp(11px,3dvh,24px);line-height:1}
+.knob{position:absolute;left:50%;top:50%;width:38%;height:38%;margin:-19% 0 0 -19%;border-radius:50%;background:radial-gradient(circle at 50% 40%,#5af2cb,#14a98b 70%);box-shadow:0 0 2.6dvh #1fd6a977,inset 0 -.6dvh 1.2dvh #0a6;transition:transform .08s}
+/* gripper */
+.gc{align-items:stretch;gap:1.4dvh}.gc .sl{flex:none}
+.big{text-align:center;margin-top:3dvh;font-weight:700;font-size:clamp(26px,7dvh,56px);font-variant-numeric:tabular-nums}.big small{font-size:.62em;font-weight:600}
+.sub{text-align:center;color:var(--mu);margin-top:-.6dvh}.sub em{display:block;font-style:normal;color:var(--tg);font-size:.85em;margin-top:.3dvh}
+.mm{display:flex;justify-content:space-between;color:var(--mu);margin-top:-.8dvh}
+.bb{display:flex;gap:1.4dvh;margin-top:1.4dvh}.bb button{flex:1;height:9.4dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.3dvh}.bb .ic{width:3.4dvh;height:3.4dvh}
+/* sliders */
+.sl{position:relative;flex:1;height:4.4dvh;min-height:30px;display:flex;align-items:center}
+.sl input{width:100%;margin:0;background:none;-webkit-appearance:none;appearance:none;height:100%;touch-action:none}
+.sl input::-webkit-slider-runnable-track{height:.9dvh;min-height:7px;border-radius:9px;background:linear-gradient(90deg,var(--ac) var(--f,0%),#262f44 var(--f,0%))}
+.sl input::-moz-range-track{height:8px;border-radius:9px;background:#262f44}.sl input::-moz-range-progress{height:8px;border-radius:9px;background:var(--ac)}
+.sl input::-webkit-slider-thumb{-webkit-appearance:none;width:3.6dvh;height:3.6dvh;min-width:28px;min-height:28px;margin-top:calc((.9dvh - 3.6dvh)/2);border-radius:50%;background:#fff;box-shadow:0 0 6px #0008}
+.sl input::-moz-range-thumb{width:28px;height:28px;border-radius:50%;background:#fff;border:0}
+.sl .a{position:absolute;top:50%;width:4px;height:2.6dvh;min-height:18px;margin:calc(-1.3dvh) 0 0 -2px;border-radius:2px;background:var(--tg);pointer-events:none}
+/* arm */
+.sk{flex:1;min-height:0;width:100%}
+.seg{display:flex;background:#080d16;border:1px solid var(--bl);border-radius:99px;padding:2px}.seg button{min-height:0;border:0;background:none;color:var(--mu);border-radius:99px;padding:.9dvh 2.2dvh;font-weight:600;font-size:clamp(11px,2.6dvh,20px)}.seg .sel{background:#14a283;color:#fff}
+.r{display:flex;align-items:center;gap:1.4dvh}.r .ic{width:4dvh;height:4dvh;color:#b9c4dc}.lab{width:23%;font-size:clamp(11px,2.5dvh,20px);white-space:nowrap}.lab u{text-decoration-thickness:1px}
+.val{width:19%;text-align:right;font-size:clamp(12px,2.9dvh,23px);font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}.val i{font-style:normal;color:var(--tg);font-size:.72em}
+.ph2{display:flex;align-items:center;gap:1dvh;color:#dfe6f4;font-weight:600;font-size:clamp(11px,2.5dvh,20px)}.ph2 .ic{width:3dvh;height:3dvh;color:#c6cfe2}
+.pres{display:grid;grid-template-columns:repeat(4,1fr);gap:1.2vw}
+.pres button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.3dvh;height:11.5dvh;line-height:1.15;font-weight:600;border-color:#2c3957}.pres .ic{width:3.6dvh;height:3.6dvh;color:#c6cfe2}.pres small{font-size:.82em;font-weight:500}
+#ban{position:fixed;left:0;right:0;top:0;padding:.7dvh;text-align:center;font-weight:700;background:var(--rd);color:#fff;z-index:5;display:none}
+#toast{position:fixed;left:50%;bottom:1.5dvh;transform:translateX(-50%);background:#000d;border:1px solid var(--tg);padding:.8dvh 2dvh;border-radius:1.4dvh;z-index:6;display:none}
+#rot{position:fixed;inset:0;background:var(--bg);z-index:9;display:none;align-items:center;justify-content:center;font-size:18px;text-align:center;padding:20px}
+@media (orientation:portrait){#rot{display:flex}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+.ph .hb{height:5dvh;min-height:30px;min-width:0;padding:0 1.3dvh;font-size:clamp(10px,2dvh,15px)}
+.stop.act{background:var(--rd);color:#fff}
+#ban{cursor:pointer}
+.pres .exec{border-color:var(--ac);box-shadow:0 0 0 1px var(--ac);background:#0e2a2a}.pres .done{border-color:var(--ac);background:#0e3b33}.pres .fail{border-color:var(--rd);background:#40111a}
+.bad .val{color:var(--rd)}
+.stat{margin:0 2dvh 1.8dvh;padding-top:1.6dvh;border-top:1px solid var(--ln);display:flex;flex-direction:column;gap:1.1dvh}
+.stat #mode{align-self:flex-start}
+.armctl{display:flex;gap:2dvh;align-items:stretch;height:24dvh;flex:none}
+#gArm{flex:1;display:flex;flex-direction:column;justify-content:center;gap:.8dvh}
+.bd{width:22dvh;display:flex;flex-direction:column;align-items:center;min-height:0;gap:.3dvh}
+</style>
+</head>
+<body>
+<div id="rot">Rotate your phone to landscape</div><div id="ban" role="button" tabindex="0"></div><div id="toast" role="status" aria-live="polite"></div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="robot" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="11" rx="3.5"/><circle cx="9" cy="13.5" r="1.3"/><circle cx="15" cy="13.5" r="1.3"/><path d="M12 8V5.2M2.5 12v3M21.5 12v3"/><circle cx="12" cy="4" r="1.2"/></symbol>
+<symbol id="car" viewBox="0 0 24 24"><path d="M3 16v-3.5l2-4.5h9l4.5 4.5H21V16"/><circle cx="7" cy="16.5" r="2"/><circle cx="17" cy="16.5" r="2"/></symbol>
+<symbol id="grip" viewBox="0 0 24 24"><circle cx="12" cy="4.5" r="2"/><path d="M10 6.5 5 11l1 7M14 6.5 19 11l-1 7"/></symbol>
+<symbol id="arm" viewBox="0 0 24 24"><path d="M4 20h6M7 20v-5l6-9 6 4"/><circle cx="7" cy="15" r="1.3"/><circle cx="13" cy="6" r="1.3"/><path d="M19 10l1.5 2.5"/></symbol>
+<symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol><symbol id="down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+<symbol id="right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol><symbol id="left" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
+<symbol id="open" viewBox="0 0 24 24"><path d="M9 6 3 12l6 6M15 6l6 6-6 6"/></symbol><symbol id="close" viewBox="0 0 24 24"><path d="M3 6l6 6-6 6M21 6l-6 6 6 6"/></symbol>
+<symbol id="rotate" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3"/><path d="M18 3v4h-4M6 21v-4h4"/></symbol>
+<symbol id="star" viewBox="0 0 24 24" style="fill:currentColor"><path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z"/></symbol>
+<symbol id="pick" viewBox="0 0 24 24"><path d="M12 8 4 12v7l8 3 8-3v-7zM4 12l8 3 8-3M12 15v7"/><path d="M12 2v4M9.5 4 12 6.5 14.5 4"/></symbol>
+<symbol id="p1" viewBox="0 0 24 24"><path d="M3 13l9-4 9 4-9 4zM3 13v3l9 4 9-4v-3"/></symbol>
+<symbol id="p2" viewBox="0 0 24 24"><path d="M3 9l9-4 9 4-9 4zM3 9v3l9 4 9-4V9M3 16l9 4 9-4"/></symbol>
+<symbol id="cube" viewBox="0 0 24 24"><path d="M12 3l8 4v10l-8 4-8-4V7zM4 7l8 4 8-4M12 11v10"/></symbol>
+<symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/></symbol>
+</defs></svg>
+
+<main>
+<section class="p" aria-label="Chassis"><div class="ph"><svg class="ic"><use href="#car"/></svg><h2>Chassis</h2><button class="hb" id="start">START</button><button class="hb stop" id="estop" aria-label="Emergency stop, press and hold"><u></u><span>E-STOP</span></button></div>
+ <div class="pb">
+  <div class="top" id="gRot">
+   <div class="dw"><div class="hl" id="hTxt">0°</div><span class="why" id="whyCh" style="text-align:center;min-height:1.2em"></span><div class="dr"><svg class="dial" id="dH" viewBox="-64 -64 128 128" aria-label="Rover heading"></svg></div></div>
+   <div class="qg"><button data-h="0" aria-label="Return to reference heading"><svg class="ic"><use href="#up"/></svg>0°</button><button data-h="90" aria-label="Rotate 90 degrees from current heading"><svg class="ic"><use href="#right"/></svg>90°</button><button data-h="270" aria-label="Rotate 270 degrees from current heading"><svg class="ic"><use href="#left"/></svg>270°</button><button data-h="180" aria-label="Rotate 180 degrees from current heading"><svg class="ic"><use href="#down"/></svg>180°</button></div>
+  </div>
+  <hr>
+  <div class="jw" id="gDrive"><div class="pad" id="js" aria-label="Drive joystick"><s style="top:5%;left:50%;transform:translateX(-50%)">↑</s><s style="bottom:5%;left:50%;transform:translateX(-50%)">↓</s><s style="left:5%;top:50%;transform:translateY(-50%)">←</s><s style="right:5%;top:50%;transform:translateY(-50%)">→</s><div class="knob" id="kn"></div></div></div>
+ </div></section>
+
+<section class="p" id="pGr" aria-label="Gripper"><div class="ph"><svg class="ic"><use href="#grip"/></svg><h2>Gripper</h2><span class="why" id="whyGr"></span></div>
+ <div class="pb gc">
+  <div class="big"><span id="gW">--</span> <small>mm</small></div><div class="sub">Jaw Width<em id="gT"></em></div>
+  <div class="sl"><input id="gS" type="range" aria-label="Jaw opening"><i class="a" id="gA"></i></div>
+  <div class="mm"><span id="gMin"></span><span id="gMax"></span></div>
+  <div class="bb"><button id="gO"><svg class="ic"><use href="#open"/></svg>Open</button><button id="gC"><svg class="ic"><use href="#close"/></svg>Close</button></div>
+ </div>
+ <div class="stat">
+  <span class="st wait" id="conn"><i class="dot"></i><b>Connecting…</b></span>
+  <span class="bat" id="batW"><i class="bi"><u id="bu"></u></i><b id="bat">--%</b></span>
+  <span id="mode"></span>
+ </div></section>
+
+<section class="p" id="pAr" aria-label="Arm"><div class="ph"><svg class="ic"><use href="#arm"/></svg><h2>Arm Control</h2><span class="why" id="whyAr"></span>
+  <div class="seg"><button id="mJ" class="sel">Joint</button><button id="mC">Cartesian</button></div></div>
+ <div class="pb">
+  <svg class="sk" id="sk" aria-label="Arm side view"></svg>
+  <hr>
+  <div class="armctl">
+   <div id="gArm">
+   <div class="r"><svg class="ic"><use href="#arm"/></svg><span class="lab" id="l1">Shoulder</span><div class="sl"><input id="s1" type="range"><i class="a" id="a1"></i></div><span class="val" id="v1"></span></div>
+   <div class="r"><svg class="ic"><use href="#arm"/></svg><span class="lab" id="l2">Elbow</span><div class="sl"><input id="s2" type="range"><i class="a" id="a2"></i></div><span class="val" id="v2"></span></div>
+   </div>
+   <div class="bd" id="gBase"><div class="hl" id="bTxt">Base 0°</div><div class="dr"><svg class="dial" id="dB" viewBox="-64 -64 128 128" aria-label="Arm base rotation"></svg></div></div>
+  </div><hr>
+  <div class="ph2"><svg class="ic"><use href="#star"/></svg>Presets</div><div class="pres" id="gPre"></div>
+ </div></section>
+</main>
+<script>
+/* ========= CONFIGURATION: nothing mechanical is hardcoded below this block ========= */
+const CFG={
+  poll:{ms:250,timeoutMs:600,failLimit:3}, sendMs:100, estopHoldMs:600,
+  api:{status:'/api/status',gripper:'/api/gripper/width',armShoulderElbow:'/api/arm/joint',armX:'/api/arm/horizontal',armZ:'/api/arm/vertical',
+       armBase:'/api/arm/base',preset:'/api/arm/preset',drive:'/api/chassis/drive',rotate:'/api/chassis/rotate',auto:'/api/auto/start',estop:'/api/estop',reset:'/api/estop/reset'},
+  // All values below are illustrative frontend defaults, NOT hardware specs. The robot validates and enforces its own limits.
+  chassis:{maxLinearMps:0.5,maxRotDps:90,deadzone:0.08,referenceHeading:0},   // joystick output is scaled to m/s before sending
+  gripper:{min:48.5,max:82.5,step:0.5,speedMmps:20},                          // fallback; /api/status values win
+  arm:{shoulderH:150,radialOff:0,L1:250,L2:250,elbowUp:true,                  // mm
+       shoulder:{min:-10,max:100,offset:0,speed:40},                          // deg, deg/s; offset = drawn angle minus joint angle
+       elbow:{min:10,max:120,offset:0,speed:50},
+       base:{min:-55,max:55,speed:60,dialSign:1},                              // firmware base angle; dialSign 1 = clockwise on screen is positive (use -1 if the real base turns the other way)
+       ws:{reach:[50,500],height:[0,650]},                                    // workspace limits (mm) used until /api/status reports live limits
+       view:[-90,-440,640,470],                                               // sketch viewBox (x, y, w, h) in mm
+       // presets = complete poses. cart (x,z mm) must mirror ArmParams::PRESETS in the firmware; pose (shoulder/elbow deg) is derived from it by IK unless given.
+       presets:[{n:'Pick', s:'(0 cm)', i:'pick',cart:{x:220,z:25}, base:0},
+                {n:'Place',s:'(10 cm)',i:'p1',  cart:{x:220,z:128},base:0},
+                {n:'Place',s:'(20 cm)',i:'p2',  cart:{x:220,z:228},base:0},
+                {n:'Place',s:'(30 cm)',i:'cube',cart:{x:220,z:328},base:0}]}
+};
+/* =================================================================================== */
+const $=s=>document.querySelector(s),D=Math.PI/180,A=CFG.arm,clamp=(v,a,b)=>Math.min(b,Math.max(a,v)),wrap=a=>((a+180)%360+360)%360-180,mod=a=>(a%360+360)%360;
+const DEMO=location.hash==='#demo';
+A.presets.forEach(p=>{const q=p.pose||ik(p.cart.x,p.cart.z);p.pose=q&&{base:p.base??0,...q}});   // complete pose per preset
+let S=null,online=false,fails=0,mode='joint',jsOn=false,drv={vx:0,vy:0},drag={},hdgT=null,baseT=null;
+
+/* ---- demo rover: open this page with #demo to try the UI without hardware ---- */
+const sim={bat:84,mode:'manual',hdg:0,hdgT:0,rotating:false,grip:{w:42,t:42,min:0,max:120},
+ arm:{sh:45,el:70,base:0,tsh:45,tel:70,tbase:0,pend:false,rot:false,lim:{h:[2,597],r:[165,495]}}};
+function simCmd(u,p){const a=sim.arm,n=k=>+p[k],C=CFG.api;
+ if(u==C.estop)sim.mode='estop';else if(u==C.reset)sim.mode='manual';else if(u==C.auto)sim.mode='auto';
+ else if(u==C.gripper)sim.grip.t=n('mm');else if(u==C.rotate)sim.hdgT=n('deg');
+ else if(u==C.armShoulderElbow){a.tsh=n('sh');a.tel=n('el')}else if(u==C.armBase){a.tbase=n('deg')}
+ else if(u==C.preset){const q=A.presets[n('i')].pose;a.tsh=q.sh;a.tel=q.el;a.tbase=q.base}
+ else if(u==C.armX||u==C.armZ){const t=fk(a.tsh,a.tel)[2],q=ik(u==C.armX?n('x'):t[0],u==C.armZ?n('z'):t[1]);if(q){a.tsh=q.sh;a.tel=q.el}}}
+setInterval(()=>{const a=sim.arm,st=(c,t,v)=>c+clamp(t-c,-v,v);a.sh=st(a.sh,a.tsh,4);a.el=st(a.el,a.tel,5);
+ sim.grip.w=st(sim.grip.w,sim.grip.t,.8);const d=wrap(sim.hdgT-sim.hdg);sim.hdg=mod(sim.hdg+clamp(d,-6,6));sim.rotating=Math.abs(d)>.5;
+ a.rot=Math.abs(a.base-a.tbase)>.5;a.base=st(a.base,a.tbase,6)},100);
+
+/* ---- network: every call has a timeout; status polling doubles as the link watchdog ---- */
+async function api(url,p,get){
+  if(DEMO){simCmd(url,p||{});return{ok:true,json:{}}}
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),CFG.poll.timeoutMs);
+  try{const r=await fetch(url+(p?'?'+new URLSearchParams(p):''),{method:get?'GET':'POST',signal:c.signal});
+    let j={};try{j=await r.json()}catch(e){}return{ok:r.ok,json:j}}catch(e){return{ok:false,json:{}}}finally{clearTimeout(t)}}
+const ops={ch:{},gr:{},ar:{}};let preset=null,lost=false,needsAck=false;
+const setOp=(g,st,m)=>{ops[g]={s:st,t:Date.now(),m}};
+const nice=e=>String(e).toLowerCase().replace(/_/g,' ');
+async function cmd(url,p,g,silent){if(g)setOp(g,'pend');const r=await api(url,p);
+  const msg=r.json.error?('Refused: '+nice(r.json.error)+(r.json.allowed?` (allowed ${(+r.json.allowed[0]).toFixed(0)} to ${(+r.json.allowed[1]).toFixed(0)})`:'')):'Command not delivered';
+  if(!r.ok){if(!silent)toast(msg);if(g)setOp(g,'fail',msg)}else if(g&&ops[g].s==='pend')setOp(g,'exec');return r.ok}
+const opTxt=g=>({pend:'… Pending',exec:'▶ Executing',done:'✓ Done',fail:'✕ Failed'})[ops[g].s]||'';
+function showWhy(id,lock,g){const e=$(id),o=ops[g]||{};e.textContent=lock||opTxt(g);e.style.color=lock?'':o.s==='fail'?'var(--rd)':o.s==='done'?'var(--ac)':''}
+async function poll(){
+  const r=DEMO?{ok:true,json:sim}:await api(CFG.api.status+(mode==='cart'?'?lim=1':''),null,true);   // the firmware only computes live limits when asked
+  if(r.ok&&r.json){S=r.json;fails=0;
+    if(!online&&lost){needsAck=true;lost=false;drag={};hdgT=null;baseT=null;preset=null;ops.ch={};ops.gr={};ops.ar={}}   // never resume motion by itself
+    online=true}
+  else if(++fails>=CFG.poll.failLimit){if(online)lost=true;online=false;if(jsOn)releaseDrive()}
+  render();setTimeout(poll,CFG.poll.ms)}
+let tT;function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(tT);tT=setTimeout(()=>t.style.display='none',2500)}
+const thr=(f,ms)=>{let l=0,q;return(...a)=>{clearTimeout(q);const n=Date.now();if(n-l>=ms){l=n;f(...a)}else q=setTimeout(()=>{l=Date.now();f(...a)},ms-(n-l))}};
+
+/* ---- slider: white thumb = commanded target, amber tick = actual position ---- */
+function slider(id,onSet){const i=$('#'+id),s=thr(onSet,CFG.sendMs);
+  i.addEventListener('input',()=>{drag[id]=1;i.style.setProperty('--f',(i.value-i.min)/(i.max-i.min)*100+'%');s(+i.value);render()});
+  const e=()=>{if(drag[id]){onSet(+i.value);setTimeout(()=>drag[id]=0,400)}};['change','pointerup','pointercancel'].forEach(k=>i.addEventListener(k,e));return i}
+function setSl(id,tick,lo,hi,tgt,act,step){const i=$('#'+id);i.min=lo;i.max=hi;if(step)i.step=step;
+  if(!drag[id]&&tgt!=null)i.value=tgt;i.style.setProperty('--f',(i.value-lo)/(hi-lo)*100+'%');
+  const t=$('#'+tick);t.style.display=act==null?'none':'';t.style.left=`calc(${clamp((act-lo)/(hi-lo),0,1)} * (100% - 3.6dvh) + 1.8dvh)`}
+const fmt=(act,tgt,u)=>`${act.toFixed(0)}${u}`+(Math.abs(act-tgt)>1?`<i> →${tgt.toFixed(0)}${u}</i>`:'');
+
+/* ---- circular control, used for the chassis heading (compass 0..360) and the arm base (limited range).
+        angles are degrees clockwise from the top. Solid rod = actual, dashed amber rod = target, drag to set the target. ---- */
+function makeDial(svg,o){const R=46,pt=a=>[R*Math.sin(a*D),-R*Math.cos(a*D)];
+  let arc='';if(o.signed){const[x1,y1]=pt(o.min),[x2,y2]=pt(o.max);arc=`<path d="M${x1} ${y1}A${R} ${R} 0 ${o.max-o.min>180?1:0} 1 ${x2} ${y2}" fill="none" stroke="#1fd6a955" stroke-width="7" stroke-linecap="round"/>`}
+  svg.innerHTML=`<circle r="${R}" fill="#0f1523" stroke="#3a455d" stroke-width="2"/>${arc}<path d="M-53 0h11M42 0h11M0 53v-11" stroke="#4b5873" stroke-width="2.2"/><g class="body">${o.body}</g>
+  <line class="tr" x1="0" y1="0" x2="0" y2="-${R}" stroke="#ffb347" stroke-width="2.5" stroke-dasharray="4 3" stroke-linecap="round"/>
+  <line class="ar" x1="0" y1="0" x2="0" y2="-${R}" stroke="#1fd6a9" stroke-width="3" stroke-linecap="round"/><circle class="ad" cx="0" cy="-${R}" r="3.6" fill="#1fd6a9"/>`;
+  const q=c=>svg.querySelector(c),rod=(c,a)=>{const[x,y]=pt(a);q(c).setAttribute('x2',x);q(c).setAttribute('y2',y)};
+  const send=thr(o.send,CFG.sendMs);let on=0,dragA=0;
+  const mv=e=>{const r=svg.getBoundingClientRect(),raw=Math.atan2(e.clientX-r.left-r.width/2,-(e.clientY-r.top-r.height/2))/D;
+    dragA=o.signed?clamp(Math.round(raw),o.min,o.max):Math.round(mod(raw))%360;rod('.tr',dragA);send(dragA);return dragA};
+  svg.addEventListener('pointerdown',e=>{on=1;svg.setPointerCapture(e.pointerId);mv(e)});svg.addEventListener('pointermove',e=>on&&mv(e));
+  svg.addEventListener('pointerup',e=>{if(on){on=0;o.commit(mv(e))}});svg.addEventListener('pointercancel',()=>on=0);
+  return{set:(act,tgt)=>{rod('.ar',act);const[x,y]=pt(act),d=q('.ad');d.setAttribute('cx',x);d.setAttribute('cy',y);rod('.tr',on?dragA:tgt);if(o.spin)q('.body').setAttribute('transform','rotate('+act+')')}}}
+const dH=makeDial($('#dH'),{spin:true,send:a=>{hdgT=a;cmd(CFG.api.rotate,{deg:a,rate:CFG.chassis.maxRotDps},'ch')},commit:a=>{hdgT=a;cmd(CFG.api.rotate,{deg:a,rate:CFG.chassis.maxRotDps},'ch')},
+  body:'<rect x="-9" y="-15" width="18" height="30" rx="5" fill="#5f6f8d"/><rect x="-15" y="-14" width="5" height="9" rx="1.5" fill="#8d9ab4"/><rect x="10" y="-14" width="5" height="9" rx="1.5" fill="#8d9ab4"/><rect x="-15" y="6" width="5" height="9" rx="1.5" fill="#8d9ab4"/><rect x="10" y="6" width="5" height="9" rx="1.5" fill="#8d9ab4"/>'});
+const baseCmd=d=>{baseT=d*A.base.dialSign;cmd(CFG.api.armBase,{deg:baseT,speed:A.base.speed},'ar')};
+const dB=makeDial($('#dB'),{signed:true,min:Math.min(A.base.min*A.base.dialSign,A.base.max*A.base.dialSign),max:Math.max(A.base.min*A.base.dialSign,A.base.max*A.base.dialSign),send:baseCmd,commit:baseCmd,
+  body:'<circle r="8" fill="#5f6f8d" stroke="#8d9ab4" stroke-width="2"/>'});
+document.querySelectorAll('[data-h]').forEach(b=>b.onclick=()=>{const d=+b.dataset.h;hdgT=d===0?CFG.chassis.referenceHeading:mod((S?.hdg??0)+d);cmd(CFG.api.rotate,{deg:hdgT,rate:CFG.chassis.maxRotDps},'ch')});   // 0° = reference heading, others are relative turns
+
+/* ---- Chassis: joystick (stream while held, zero on release; the firmware must also stop if the stream stops) ---- */
+const sendDrive=()=>cmd(CFG.api.drive,{vx:(drv.vx*CFG.chassis.maxLinearMps).toFixed(3),vy:(drv.vy*CFG.chassis.maxLinearMps).toFixed(3),w:'0'},null,true);   // silent: streamed 10x/s
+function releaseDrive(){jsOn=false;drv={vx:0,vy:0};$('#kn').style.transform='';sendDrive()}
+(()=>{const js=$('#js'),kn=$('#kn');
+ const mv=e=>{const r=js.getBoundingClientRect(),R=r.width*.31;let x=(e.clientX-r.left-r.width/2)/R,y=-(e.clientY-r.top-r.height/2)/R,m=Math.hypot(x,y);if(m>1){x/=m;y/=m;m=1}
+  kn.style.transform=`translate(${x*R}px,${-y*R}px)`;const dz=m<CFG.chassis.deadzone;drv.vx=dz?0:x;drv.vy=dz?0:y};
+ js.addEventListener('pointerdown',e=>{jsOn=true;js.setPointerCapture(e.pointerId);mv(e);render()});js.addEventListener('pointermove',e=>jsOn&&mv(e));
+ const end=()=>{if(jsOn){releaseDrive();render()}};js.addEventListener('pointerup',end);js.addEventListener('pointercancel',end);
+ setInterval(()=>{if(jsOn&&online)sendDrive()},CFG.sendMs)})();
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&jsOn)releaseDrive()});
+
+/* ---- guarded E-STOP / RESET: must be HELD ---- */
+const es=$('#estop');let eT;
+const eStart=()=>{if(!online&&!DEMO)return;es.classList.add('hold');eT=setTimeout(()=>{es.classList.remove('hold');cmd(S?.mode==='estop'?CFG.api.reset:CFG.api.estop,{})},CFG.estopHoldMs)};
+const eEnd=()=>{clearTimeout(eT);es.classList.remove('hold')};
+es.addEventListener('pointerdown',eStart);['pointerup','pointerleave','pointercancel','blur'].forEach(k=>es.addEventListener(k,eEnd));
+es.addEventListener('keydown',e=>{if((e.key==' '||e.key=='Enter')&&!e.repeat)eStart()});es.addEventListener('keyup',eEnd);
+$('#start').onclick=()=>cmd(CFG.api.auto,{});
+
+/* ---- Gripper ---- */
+slider('gS',v=>cmd(CFG.api.gripper,{mm:v,speed:CFG.gripper.speedMmps},'gr'));
+const gSet=v=>{const i=$('#gS');i.value=v;drag.gS=1;setTimeout(()=>drag.gS=0,600);cmd(CFG.api.gripper,{mm:v,speed:CFG.gripper.speedMmps},'gr');render()};   // same setpoint as the slider
+$('#gO').onclick=()=>gSet(S?.grip?.max??CFG.gripper.max);$('#gC').onclick=()=>gSet(S?.grip?.min??CFG.gripper.min);
+
+/* ---- Arm ---- */
+const cartSend=(ax,v)=>{const x=ax=='x'?v:+$('#s1').value,z=ax=='z'?v:+$('#s2').value;if(!ik(x,z)){toast('Position outside the arm workspace');return}
+  cmd(ax=='x'?CFG.api.armX:CFG.api.armZ,ax=='x'?{x:v}:{z:v},'ar')};
+slider('s1',v=>mode=='joint'?cmd(CFG.api.armShoulderElbow,{sh:v,el:$('#s2').value,v:A.shoulder.speed},'ar'):cartSend('x',v));
+slider('s2',v=>mode=='joint'?cmd(CFG.api.armShoulderElbow,{sh:$('#s1').value,el:v,v:A.elbow.speed},'ar'):cartSend('z',v));
+$('#mJ').onclick=()=>setMode('joint');$('#mC').onclick=()=>setMode('cart');
+function setMode(m){mode=m;$('#mJ').classList.toggle('sel',m=='joint');$('#mC').classList.toggle('sel',m!='joint');drag={};render()}
+$('#gPre').innerHTML=A.presets.map((p,i)=>`<button data-i="${i}" aria-label="${p.n} ${p.s}"><svg class="ic"><use href="#${p.i}"/></svg><span>${p.n}<br><small>${p.s}</small></span></button>`).join('');
+document.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{preset=+b.dataset.i;cmd(CFG.api.preset,{i:preset},'ar')});
+const fk=(sh,el)=>{const a=(sh+A.shoulder.offset)*D,b=a-(el+A.elbow.offset)*D,x1=A.radialOff+A.L1*Math.cos(a),z1=A.shoulderH+A.L1*Math.sin(a);return[[A.radialOff,A.shoulderH],[x1,z1],[x1+A.L2*Math.cos(b),z1+A.L2*Math.sin(b)],b]};
+/* inverse kinematics (same model the robot uses): returns joint angles or null if outside workspace / joint limits */
+function ik(x,z){if(x<A.ws.reach[0]||x>A.ws.reach[1]||z<A.ws.height[0]||z>A.ws.height[1])return null;
+  const pr=x-A.radialOff,pz=z-A.shoulderH,c=(pr*pr+pz*pz-A.L1*A.L1-A.L2*A.L2)/(2*A.L1*A.L2);if(c>1||c<-1)return null;
+  const t2=Math.acos(c)*(A.elbowUp?-1:1),t1=Math.atan2(pz,pr)-Math.atan2(A.L2*Math.sin(t2),A.L1+A.L2*Math.cos(t2)),sh=t1/D-A.shoulder.offset,el=-t2/D-A.elbow.offset;
+  return sh<A.shoulder.min-.05||sh>A.shoulder.max+.05||el<A.elbow.min-.05||el>A.elbow.max+.05?null:{sh,el}}
+const span=(f,lo,hi)=>{let a=null,b=null;for(let v=lo;v<=hi;v+=4)if(f(v)){if(a==null)a=v;b=v}return a==null?[lo,hi]:[a,b]};
+const link=(P,c,w,dash)=>P.slice(0,-1).map((p,i)=>`<line x1="${p[0]}" y1="${-p[1]}" x2="${P[i+1][0]}" y2="${-P[i+1][1]}" stroke="${c}" stroke-width="${w}" stroke-linecap="round" ${dash?'stroke-dasharray="16 12"':''}/>`).join('');
+function arm(sh,el){const p=fk(sh,el),b=p[3],tip=p[2],j=A.L2*.17,jaw=d=>[tip[0]+j*Math.cos(b+d),tip[1]+j*Math.sin(b+d)],P=[p[0],p[1],p[2]];
+  return link(P,'#a9b3c9',22)+link([jaw(.55),tip,jaw(-.55)],'#a9b3c9',9)+
+  P.map(q=>`<circle cx="${q[0]}" cy="${-q[1]}" r="15" fill="#0b141b"/><circle cx="${q[0]}" cy="${-q[1]}" r="9" fill="#1fd6a9"/>`).join('')}
+function sketch(a){const v=A.view,H=A.shoulderH,x0=A.radialOff;
+  const g=`<line x1="${v[0]+20}" y1="0" x2="${v[0]+v[2]-20}" y2="0" stroke="#3a455d" stroke-width="3"/><rect x="${x0-70}" y="-14" width="140" height="14" fill="#a9b3c9"/><path d="M${x0-48} -14 ${x0-34} ${-H*.8}H${x0+34}L${x0+48} -14z" fill="#a9b3c9"/><rect x="${x0-14}" y="${-H}" width="28" height="${H*.25}" fill="#a9b3c9"/>`;
+  const run=preset!=null&&(ops.ar.s==='pend'||ops.ar.s==='exec');
+  const gs=run?A.presets[preset].pose:mode=='joint'?{sh:a.tsh??a.sh,el:a.tel??a.el}:ik(+$('#s1').value,+$('#s2').value);
+  let t='';if(gs){const p=fk(gs.sh,gs.el);t=link([p[0],p[1],p[2]],'#ffb347',5,1)}
+  if(mode!='joint'&&!run){const x=+$('#s1').value,z=+$('#s2').value;t+=`<g stroke="#ffb347" stroke-width="5"><line x1="${x-22}" y1="${-z}" x2="${x+22}" y2="${-z}"/><line x1="${x}" y1="${-z-22}" x2="${x}" y2="${-z+22}"/></g>`}
+  $('#sk').setAttribute('viewBox',v.join(' '));$('#sk').innerHTML=g+t+arm(a.sh,a.el)}
+
+/* ---- render: after every status poll and every local interaction ---- */
+function render(){
+  const o=online,m=S?.mode||'manual',est=m==='estop',au=m==='auto',g=S?.grip,a=S?.arm,rot=!!S?.rotating,aBase=!!(a?.rot||a?.pend);
+  const busy={ch:rot,gr:!!g&&Math.abs(g.w-g.t)>.3,ar:aBase||!!a&&(Math.abs(a.sh-(a.tsh??a.sh))>.5||Math.abs(a.el-(a.tel??a.el))>.5)};
+  for(const k in ops){const q=ops[k],age=Date.now()-(q.t||0);   // exec -> done once the actual position has reached the target
+    if(q.s==='exec'&&!busy[k]&&age>800)ops[k]={s:'done',t:Date.now()};
+    else if((q.s==='done'&&age>2500)||(q.s==='fail'&&age>4000)||(q.s==='pend'&&age>CFG.poll.timeoutMs*4)){ops[k]={};if(k==='ar')preset=null}}
+  const pBusy=preset!=null&&(ops.ar.s==='pend'||ops.ar.s==='exec');
+  const cn=$('#conn');cn.className='st '+(o?'on':fails?'wait':'wait');cn.lastChild.textContent=o?'Online':fails?'Reconnecting…':'Connecting…';
+  const pc=S?.bat!=null?clamp(S.bat,0,100):null;$('#bat').textContent=pc!=null?Math.round(pc)+'%':'--%';$('#bu').style.width=(pc||0)+'%';$('#batW').style.color=pc!=null&&pc<20?'var(--rd)':'';
+  const mc=$('#mode');mc.style.display=(est||au)?'block':'none';mc.textContent=est?'E-STOP':'AUTO';mc.style.background=est?'var(--rd)':'#0e3b33';
+  const ban=$('#ban');ban.style.display=(!o||est||needsAck)?'block':'none';ban.style.background=o&&!est&&needsAck?'#b36b00':'';ban.textContent=!o?'Connection lost — rover stopping, commands disabled':est?'EMERGENCY STOP active — hold RESET to re-enable':'Connection restored — rover is holding. Tap here to re-enable controls';
+  const chOk=S?.hdg!=null,free=o&&!est&&!au&&!needsAck,lk=(id,f)=>$(id).classList.toggle('lock',!f);
+  lk('#gDrive',free&&chOk&&!rot);lk('#gRot',free&&chOk&&!jsOn);lk('#pGr .pb',free);lk('#gArm',free&&!aBase&&!pBusy);lk('#gPre',free&&!aBase&&!pBusy);lk('#gBase',free&&!pBusy);$('#mJ').disabled=$('#mC').disabled=!free||pBusy;
+  showWhy('#whyCh',!o?'offline':est?'e-stop':needsAck?'tap banner to resume':!chOk?'chassis not connected':au?'autonomous: manual locked':rot?'rotating: drive locked':jsOn?'driving: rotate locked':'','ch');
+  showWhy('#whyGr',au?'locked':'','gr');
+  showWhy('#whyAr',aBase?(a.pend?'moving to rotate pose…':'base turning: arm locked'):au?'locked':preset!=null&&ops.ar.s?`${A.presets[preset].n} ${A.presets[preset].s} ${opTxt('ar')}`:'','ar');
+  $('#start').disabled=!(o&&m==='manual'&&!needsAck&&chOk);es.classList.toggle('act',est);$('#start').textContent=au?'AUTO RUN':'START';es.lastChild.textContent=est?'RESET':'E-STOP';
+  if(S?.hdg!=null){const t=S.hdgT??S.hdg,tg=rot&&hdgT!=null?hdgT:t;dH.set(S.hdg,tg);$('#hTxt').innerHTML=`${S.hdg.toFixed(0)}°`+(Math.abs(wrap(tg-S.hdg))>1?` <i>→ ${tg.toFixed(0)}°</i>`:'');if(!rot)hdgT=null}
+  if(g){const lo=g.min??CFG.gripper.min,hi=g.max??CFG.gripper.max;$('#gW').textContent=g.w.toFixed(0);$('#gT').textContent='target '+g.t.toFixed(1)+' mm';$('#gMin').textContent=lo+' mm';$('#gMax').textContent=hi+' mm';setSl('gS','gA',lo,hi,g.t,g.w,CFG.gripper.step)}
+  if(a){const J=mode=='joint';$('#l1').textContent=J?'Shoulder':'X Reach';$('#l2').textContent=J?'Elbow':'Z Height';
+    if(J){setSl('s1','a1',A.shoulder.min,A.shoulder.max,a.tsh,a.sh,1);setSl('s2','a2',A.elbow.min,A.elbow.max,a.tel,a.el,1);
+      $('#v1').innerHTML=fmt(a.sh,+$('#s1').value,'°');$('#v2').innerHTML=fmt(a.el,+$('#s2').value,'°')}
+    else{const p=fk(a.sh,a.el)[2],q=fk(a.tsh??a.sh,a.tel??a.el)[2],r=a.lim?.r||span(v=>ik(v,p[1]),A.ws.reach[0],A.ws.reach[1]),h=a.lim?.h||span(v=>ik(p[0],v),A.ws.height[0],A.ws.height[1]);setSl('s1','a1',r[0],r[1],q[0],p[0],1);setSl('s2','a2',h[0],h[1],q[1],p[1],1);
+      $('#v1').innerHTML=fmt(p[0],+$('#s1').value,' mm');$('#v2').innerHTML=fmt(p[1],+$('#s2').value,' mm')}
+    document.querySelectorAll('[data-i]').forEach(b=>{const k=preset===+b.dataset.i?ops.ar.s:'';b.className=({pend:'exec',exec:'exec',done:'done',fail:'fail'})[k]||''});
+    const sg=A.base.dialSign,bt=a.tbase??a.base;dB.set(a.base*sg,(baseT!=null&&aBase?baseT:bt)*sg);
+    $('#bTxt').innerHTML=`Base ${a.base.toFixed(0)}°`+(Math.abs(bt-a.base)>1?` <i>→ ${bt.toFixed(0)}°</i>`:'');if(!aBase)baseT=null;
+    sketch(a)}
+}
+$('#ban').onclick=()=>{if(needsAck&&online&&S?.mode!=='estop'){needsAck=false;render()}};
+$('#ban').addEventListener('keydown',e=>{if(e.key=='Enter'||e.key==' ')$('#ban').click()});
+render();poll();
+</script>
+</body>
+</html>

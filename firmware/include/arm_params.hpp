@@ -31,6 +31,8 @@ namespace ArmParams
         float shoulderRadialOffsetMm;   // horizontal distance base axis -> shoulder axis (0 if on-axis)
         float upperArmLengthMm;         // shoulder axis -> elbow axis
         float forearmLengthMm;          // elbow axis -> grasp point (include the gripper!)
+        float minReachMm;               // grasp point may not come closer than this to the base axis (chassis/base clearance)
+        float minHeightMm;              // grasp point AND elbow may not go below this height (ground clearance)
         bool  preferElbowUp;            // preferred IK solution (the other one is the fallback)
         bool  confirmed;                // false = reach/height commands are REFUSED
     };
@@ -54,19 +56,28 @@ namespace ArmParams
         ArmGeometry     geometry;
         ArmJointParams  joints[3];      // [0]=base, [1]=shoulder, [2]=elbow
         float           baseStartDeg;   // base angle commanded at power-up
-        ArmAngles       stowAngles;     // shoulder/elbow at power-up and for stow()
+        ArmAngles       bootAngles;     // pose the firmware ASSUMES the arm is in at power-up (its resting pose)
+        float           bootSpeedDegPerSec;   // speed of the soft move from bootAngles to stowAngles
+        uint16_t        bootStaggerMs;        // delay between the first pulse of each joint (limits the inrush current)
+        ArmAngles       stowAngles;     // shoulder/elbow target after power-up and for stow()
         ArmAngles       carryAngles;    // shoulder/elbow for carry() (safe to drive)
+        ArmAngles       rotateAngles;   // shoulder/elbow for rotatePos(): the ONLY pose the base may rotate in
+        float           cartesianSpeedMmPerSec;   // default tip speed for vertical / horizontal / linear moves
         const ArmPreset* presets;  size_t presetCount;
     };
 
     // =================================================================================
     //  GEOMETRY                 TODO(mech)
     // =================================================================================
-    constexpr float SHOULDER_HEIGHT_MM         = 150.0f;   // TODO(mech)
-    constexpr float SHOULDER_RADIAL_OFFSET_MM  = 0.0f;     // TODO(mech)
-    constexpr float UPPER_ARM_LENGTH_MM        = 250.0f;   // TODO(mech)
-    constexpr float FOREARM_LENGTH_MM          = 250.0f;   // TODO(mech) incl. gripper
+    constexpr float SHOULDER_HEIGHT_MM         = 153.0f;   // CONFIRMED (CAD): floor to shoulder axis
+    constexpr float SHOULDER_RADIAL_OFFSET_MM  = 15.0f;    // CONFIRMED (CAD): base axis to shoulder axis
+    constexpr float UPPER_ARM_LENGTH_MM        = 170.0f;   // CONFIRMED (CAD): shoulder axis to elbow axis
+    constexpr float FOREARM_LENGTH_MM          = 250.0f;   // TODO(mech) PLACEHOLDER. Known: elbow->wrist pivot 130 mm, wrist->grasp offset 64 mm; elbow->grasp distance still TBD
     constexpr bool  PREFER_ELBOW_UP            = true;
+
+    // Workspace bounds used by the vertical/horizontal moves and the limit feedback.
+    constexpr float MIN_REACH_MM               = 50.0f;    // TODO(mech) closest the grasp point may get to the base axis
+    constexpr float MIN_HEIGHT_MM              = 0.0f;     // TODO(mech) ground (z = 0); raise it for extra clearance
 
     // Set to true ONLY after the four lengths above are real. While false, reach/height
     // moves and presets return GEOMETRY_NOT_CONFIGURED (angle moves still work, so you can
@@ -77,13 +88,38 @@ namespace ArmParams
     //  JOINTS                   TODO(mech): pins, servo calibration, limits, zero offsets
     // =================================================================================
     //                                   pin  minUs maxUs sMin  sMax  jMin   jMax  sZero dir speed
-    constexpr ArmJointParams BASE_JOINT     = { 19,  500, 2400, 0.0f, 180.0f, -90.0f,  90.0f,  90.0f,  +1, 60.0f };
-    constexpr ArmJointParams SHOULDER_JOINT = { 21,  500, 2400, 0.0f, 180.0f, -20.0f, 110.0f,  30.0f,  +1, 40.0f };
-    constexpr ArmJointParams ELBOW_JOINT    = { 22,  500, 2400, 0.0f, 180.0f,   0.0f, 140.0f,  10.0f,  +1, 50.0f };
+    // ---- JOINT SERVOS (all four are 180 deg servos) -----------------------------------------
+    // Field order: pin, minPulseUs, maxPulseUs, servoMinDeg, servoMaxDeg, minDeg, maxDeg, servoZeroDeg, direction, maxSpeedDegPerSec
+    // TODO(verify on the bench): the pulse range 500..2400 us is only the usual 180 deg value - find the real
+    //   end pulses with gripper_serial's 'p' command (no horn, no load) before the first power-up of the arm.
+    // TODO(mech): joint limits, servoZeroDeg and direction are placeholders (angles not measured yet).
+    // ArmControl::init() REFUSES to start (and says why) if any joint limit, zero offset or pose would map
+    // outside the servo's span or pulse range.
+    constexpr ArmJointParams BASE_JOINT     = { 19, 500, 2400, 0.0f, 180.0f, -90.0f,  90.0f, 90.0f, +1, 60.0f };
+    constexpr ArmJointParams SHOULDER_JOINT = { 21, 500, 2400, 0.0f, 180.0f, -20.0f, 110.0f, 30.0f, +1, 40.0f };
+    constexpr ArmJointParams ELBOW_JOINT    = { 22, 500, 2400, 0.0f, 180.0f,   0.0f, 140.0f, 10.0f, +1, 50.0f };
 
     constexpr float     BASE_START_DEG = 0.0f;
     constexpr ArmAngles STOW_ANGLES    = { 100.0f, 130.0f };   // folded, parked   TODO(mech)
+
+    // ---- SOFT START -------------------------------------------------------------------------
+    // Hobby servos have no position feedback, so the firmware cannot know where the arm really is
+    // at power-up. It ASSUMES BOOT_ANGLES, sends the first pulses there (staggered, one joint at a
+    // time: shoulder, elbow, base) and then moves SLOWLY from there to STOW_ANGLES.
+    //   * Arm really is at BOOT_ANGLES  -> no jump at all, just a gentle move to stow.
+    //   * Arm is anywhere else          -> ONE unavoidable jump (|real pose - BOOT_ANGLES|), then gentle.
+    // So BOOT_ANGLES must be a pose the arm ALWAYS returns to when switched off: the pose it rests
+    // in on its cradle / hard stop with the servos limp. Equal to STOW_ANGLES = no soft move.
+    constexpr ArmAngles BOOT_ANGLES        = { 100.0f, 130.0f };   // TODO(mech) resting pose when powered off
+    constexpr float     BOOT_SPEED_DEG_S   = 12.0f;                // slow, gentle
+    constexpr uint16_t  BOOT_STAGGER_MS    = 400;                  // pause between joints' first pulses
     constexpr ArmAngles CARRY_ANGLES   = {  60.0f,  90.0f };   // compact, safe to drive   TODO(mech)
+
+    // rotatePos: upper arm vertical, forearm folded back. Compact so the swept circle is small and
+    // nothing hangs low. The base is ONLY allowed to rotate while the arm is in this pose.
+    constexpr ArmAngles ROTATE_ANGLES  = {  90.0f, 120.0f };   // TODO(mech) check clearance on the real arm
+
+    constexpr float CARTESIAN_SPEED_MM_PER_SEC = 50.0f;        // TODO(mech) tip speed for straight-line moves
 
     // =================================================================================
     //  PRESETS (reach + height -> shoulder/elbow angles by inverse kinematics)
@@ -95,9 +131,9 @@ namespace ArmParams
     constexpr float RELEASE_MARGIN_MM = 3.0f;      // release this far above the platform
 
     constexpr float PICK_REACH_MM     = 220.0f;    // TODO(mech)
-    constexpr float PLATFORM_1_HEIGHT_MM = 100.0f, PLATFORM_1_REACH_MM = 220.0f;   // TODO(mech) reach
-    constexpr float PLATFORM_2_HEIGHT_MM = 200.0f, PLATFORM_2_REACH_MM = 220.0f;   // TODO(mech) reach
-    constexpr float PLATFORM_3_HEIGHT_MM = 300.0f, PLATFORM_3_REACH_MM = 220.0f;   // TODO(mech) reach
+    constexpr float PLATFORM_1_HEIGHT_MM = 100.0f, PLATFORM_1_REACH_MM = 220.0f;   // height CONFIRMED; reach TODO(mech)
+    constexpr float PLATFORM_2_HEIGHT_MM = 200.0f, PLATFORM_2_REACH_MM = 220.0f;   // height CONFIRMED; reach TODO(mech)
+    constexpr float PLATFORM_3_HEIGHT_MM = 300.0f, PLATFORM_3_REACH_MM = 220.0f;   // height CONFIRMED; reach TODO(mech)
 
     constexpr ArmPreset PRESETS[] =
     {
@@ -118,6 +154,8 @@ namespace ArmParams
         c.geometry.shoulderRadialOffsetMm = SHOULDER_RADIAL_OFFSET_MM;
         c.geometry.upperArmLengthMm       = UPPER_ARM_LENGTH_MM;
         c.geometry.forearmLengthMm        = FOREARM_LENGTH_MM;
+        c.geometry.minReachMm             = MIN_REACH_MM;
+        c.geometry.minHeightMm            = MIN_HEIGHT_MM;
         c.geometry.preferElbowUp          = PREFER_ELBOW_UP;
         c.geometry.confirmed              = GEOMETRY_CONFIRMED;
 
@@ -126,8 +164,13 @@ namespace ArmParams
         c.joints[2] = ELBOW_JOINT;
 
         c.baseStartDeg = BASE_START_DEG;
+        c.bootAngles   = BOOT_ANGLES;
+        c.bootSpeedDegPerSec = BOOT_SPEED_DEG_S;
+        c.bootStaggerMs      = BOOT_STAGGER_MS;
         c.stowAngles   = STOW_ANGLES;
         c.carryAngles  = CARRY_ANGLES;
+        c.rotateAngles = ROTATE_ANGLES;
+        c.cartesianSpeedMmPerSec = CARTESIAN_SPEED_MM_PER_SEC;
         c.presets      = PRESETS;
         c.presetCount  = PRESET_COUNT;
         return c;

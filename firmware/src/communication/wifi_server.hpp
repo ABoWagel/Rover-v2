@@ -2,28 +2,35 @@
 #include <WebServer.h>
 #include <functional>
 #include <cstdint>
+#include "common/api_types.hpp"
 
-// What the phone UI needs to know about the gripper. Filled by main (the control layer),
-// so this communication layer never includes any control/driver header.
-struct GripperStatus
-{
-    float widthMm;    // current (commanded, smoothed) jaw width
-    float targetMm;   // where the gripper is heading
-    float minMm;      // slider minimum  (fully closed)
-    float maxMm;      // slider maximum  (fully open)
-    int   angle;      // current servo angle, for debugging
-    bool  moving;
-};
-
-// Wi-Fi access point + tiny HTTP server.
-//   GET  /                        the control page (slider)
-//   GET  /api/gripper/status      -> {"width":..,"target":..,"min":..,"max":..,"angle":..,"moving":..}
-//   POST /api/gripper/width?mm=N  set the target width, replies with the same JSON as status
+// Wi-Fi access point + tiny HTTP server. The control layer is reached only through callbacks that
+// main/app code installs, so this file never includes a control or driver header.
+//
+//   GET  /                          the control page
+//   GET  /api/status[?lim=1]        -> {"mode","bat","rotating","grip":{...},"arm":{...}}   (lim=1 adds the arm's live limits)
+//   POST /api/gripper/width?mm=N    set the jaw width target        (GET /api/gripper/status also exists)
+//   POST /api/arm/joint?sh=A&el=B   shoulder and/or elbow angle (deg)
+//   POST /api/arm/base?deg=A        base angle (deg); the arm goes to rotatePos first
+//   POST /api/arm/horizontal?x=N    reach in mm, height is kept
+//   POST /api/arm/vertical?z=N      height in mm, reach is kept
+//   POST /api/arm/preset?i=N        preset index
+//   POST /api/estop , /api/estop/reset      software stop latch (arm + gripper). NOT a substitute for the physical e-stop.
+//   POST /api/chassis/drive|rotate , /api/auto/start     answer 501 until the chassis is implemented
+//
+// Replies: 200 {"ok":true}, or an error {"error":"NAME"[, "allowed":[min,max]]} with
+//   400 = the command itself is not doable / bad argument, 409 = right command, wrong state (e-stop, base turning, geometry),
+//   501 = not implemented, 503 = subsystem missing.
 class WifiServer
 {
     public:
         using GripperSetFn    = std::function<void(float)>;
         using GripperStatusFn = std::function<GripperStatus()>;
+        using ArmJointFn      = std::function<ApiResult(bool hasShoulder, float shoulderDeg, bool hasElbow, float elbowDeg)>;
+        using ArmValueFn      = std::function<ApiResult(float)>;
+        using ArmPresetFn     = std::function<ApiResult(int)>;
+        using ArmStatusFn     = std::function<ArmTelemetry(bool withLimits)>;
+        using EstopFn         = std::function<void(bool latched)>;
 
         explicit WifiServer(uint16_t port = 80);
 
@@ -35,14 +42,44 @@ class WifiServer
 
         void onGripperSet(GripperSetFn fn)       { gripperSet = std::move(fn); }
         void onGripperStatus(GripperStatusFn fn) { gripperStatus = std::move(fn); }
+        void onArmJoint(ArmJointFn fn)           { armJoint = std::move(fn); }
+        void onArmBase(ArmValueFn fn)            { armBase = std::move(fn); }
+        void onArmHorizontal(ArmValueFn fn)      { armHorizontal = std::move(fn); }
+        void onArmVertical(ArmValueFn fn)        { armVertical = std::move(fn); }
+        void onArmPreset(ArmPresetFn fn)         { armPreset = std::move(fn); }
+        void onArmStatus(ArmStatusFn fn)         { armStatus = std::move(fn); }
+        void onEstop(EstopFn fn)                 { estopFn = std::move(fn); }
+
+        bool estopLatched() const { return estop; }
 
     private:
         WebServer       server;
         GripperSetFn    gripperSet;
         GripperStatusFn gripperStatus;
+        ArmJointFn      armJoint;
+        ArmValueFn      armBase, armHorizontal, armVertical;
+        ArmPresetFn     armPreset;
+        ArmStatusFn     armStatus;
+        EstopFn         estopFn;
+        bool            estop = false;     // latched until /api/estop/reset
 
+        void registerRoutes();
         void handleRoot();
+        void handleStatus();
         void handleGripperStatus();
         void handleGripperWidth();
+        void handleArmJoint();
+        void handleArmBase();
+        void handleArmHorizontal();
+        void handleArmVertical();
+        void handleArmPreset();
+        void handleEstop(bool latch);
+        void handleNotImplemented();
+
         void sendGripperJson();
+        void sendResult(const ApiResult& r);
+        void sendError(int http, const char* name);
+        bool motionAllowed();                                        // false (and replies 409) while e-stop is latched
+        bool floatArg(const char* name, float& out, bool& present);  // false = invalid, 400 already sent
+        bool requiredFloat(const char* name, float& out);            // false = missing/invalid, 400 already sent
 };

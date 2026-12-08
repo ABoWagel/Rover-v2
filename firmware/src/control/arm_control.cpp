@@ -133,7 +133,11 @@ bool ArmControl::validateConfig()
         if (!(j.servoMaxAngleDeg > j.servoMinAngleDeg))                 return fail("%s: servo span is empty (%.0f..%.0f)%.0s", n, j.servoMinAngleDeg, j.servoMaxAngleDeg, 0);
         if (!(j.minPulseUs < j.maxPulseUs) || j.minPulseUs < 400 || j.maxPulseUs > 2600)
                                                                         return fail("%s: pulse range %.0f..%.0f us is invalid (allowed 400..2600)%.0s", n, j.minPulseUs, j.maxPulseUs, 0);
+        if (!(j.gearRatio > 0.0f))                                      return fail("%s: gear ratio must be > 0 (%.2f)%.0s%.0s", n, j.gearRatio, 0, 0);
         if (!(j.maxDeg > j.minDeg))                                     return fail("%s: joint range is empty (%.0f..%.0f)%.0s", n, j.minDeg, j.maxDeg, 0);
+        const float travel = (j.servoMaxAngleDeg - j.servoMinAngleDeg) / j.gearRatio;
+        if ((j.maxDeg - j.minDeg) > travel + 0.001f)
+                                                                        return fail("%s: gear ratio %.1f allows only %.0f deg of joint travel, the range is %.0f deg", n, j.gearRatio, travel, j.maxDeg - j.minDeg);
         const float a = servoAngleFor(i, j.minDeg), b = servoAngleFor(i, j.maxDeg);
         const float lo = std::min(a, b), hi = std::max(a, b);
         if (lo < j.servoMinAngleDeg || hi > j.servoMaxAngleDeg)
@@ -149,6 +153,18 @@ bool ArmControl::validateConfig()
     if (!poseOk("STOW pose",   cfg.stowAngles.shoulderDeg,   cfg.stowAngles.elbowDeg))   return false;
     if (!poseOk("CARRY pose",  cfg.carryAngles.shoulderDeg,  cfg.carryAngles.elbowDeg))  return false;
     if (!poseOk("ROTATE pose", cfg.rotateAngles.shoulderDeg, cfg.rotateAngles.elbowDeg)) return false;
+    // Safe boot zone: the very first pulse of every joint must keep a margin from the servo's ends.
+    {
+        const float jointAtBoot[3] = { cfg.baseStartDeg, cfg.bootAngles.shoulderDeg, cfg.bootAngles.elbowDeg };
+        for (size_t i = 0; i < 3; ++i)
+        {
+            const float sv = servoAngleFor(i, jointAtBoot[i]);
+            const float lo = cfg.joints[i].servoMinAngleDeg + cfg.bootServoMarginDeg;
+            const float hi = cfg.joints[i].servoMaxAngleDeg - cfg.bootServoMarginDeg;
+            if (sv < lo || sv > hi)
+            { std::snprintf(cfgErr, sizeof cfgErr, "%s: BOOT pose maps to servo %.0f deg, inside the %.0f deg end margin (allowed %.0f..%.0f)", NAME[i], sv, cfg.bootServoMarginDeg, lo, hi); return false; }
+        }
+    }
     if (cfg.baseStartDeg < cfg.joints[0].minDeg || cfg.baseStartDeg > cfg.joints[0].maxDeg)
     { std::snprintf(cfgErr, sizeof cfgErr, "BASE start %.0f is outside the joint limits %.0f..%.0f", cfg.baseStartDeg, cfg.joints[0].minDeg, cfg.joints[0].maxDeg); return false; }
     return true;
@@ -200,7 +216,7 @@ bool ArmControl::init()
 // ====================================================================================
 float ArmControl::servoAngleFor(size_t i, float jointDeg) const
 {
-    return cfg.joints[i].servoZeroDeg + static_cast<float>(cfg.joints[i].direction) * jointDeg;
+    return cfg.joints[i].servoZeroDeg + static_cast<float>(cfg.joints[i].direction) * cfg.joints[i].gearRatio * jointDeg;
 }
 
 float ArmControl::clampJoint(size_t i, float deg) const

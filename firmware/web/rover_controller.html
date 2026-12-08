@@ -155,7 +155,7 @@ const CFG={
   chassis:{maxLinearMps:0.5,maxRotDps:90,deadzone:0.08,referenceHeading:0},   // joystick output is scaled to m/s before sending
   gripper:{min:48,max:79,step:0.5,speedMmps:20},                          // fallback; /api/status values win
   arm:{shoulderH:153,radialOff:15,L1:170,L2:250,elbowUp:true,                  // mm
-       shoulder:{min:-20,max:110,offset:0,speed:40},                          // deg, deg/s; offset = drawn angle minus joint angle
+       shoulder:{min:20,max:105,offset:0,speed:40},                          // deg, deg/s; offset = drawn angle minus joint angle
        elbow:{min:0,max:140,offset:0,speed:50},
        base:{min:-90,max:90,speed:60,dialSign:1},                              // firmware base angle; dialSign 1 = clockwise on screen is positive (use -1 if the real base turns the other way)
        ws:{reach:[50,500],height:[0,650]},                                    // workspace limits (mm) used until /api/status reports live limits

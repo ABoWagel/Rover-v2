@@ -42,7 +42,10 @@ struct Rig
     float            gripW = 60, gripT = 60;
 
     static ServoConfig mk(const ArmParams::ArmJointParams& j, int ch) { ServoConfig c = makeArmServoConfig(j); c.channel = (int8_t)ch; return c; }
-    static ArmParams::ArmConfig make(bool confirmed) { auto c = ArmParams::defaultConfig(); c.geometry.confirmed = confirmed; c.bootStaggerMs = 0; return c; }
+    static ArmParams::ArmConfig make(bool confirmed) { auto c = ArmParams::defaultConfig(); c.geometry.confirmed = confirmed; c.bootStaggerMs = 0;
+        c.joints[1] = ArmParams::ArmJointParams{ 21, 500, 2400, 0.0f, 180.0f, -20.0f, 110.0f, 30.0f, +1, 40.0f, 1.0f };   // legacy tests: 1:1 shoulder
+    c.bootAngles = c.stowAngles;
+        return c; }
 
     explicit Rig(bool confirmed = true)
         : cfg(make(confirmed)), b(mk(cfg.joints[0], 5)), s(mk(cfg.joints[1], 6)), e(mk(cfg.joints[2], 7)), arm(b, s, e, cfg)

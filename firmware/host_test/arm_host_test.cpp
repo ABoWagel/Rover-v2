@@ -24,6 +24,8 @@ static ArmConfig makeCfg(bool confirmed)
     ArmConfig c = defaultConfig();
     c.geometry.confirmed = confirmed;
     c.bootStaggerMs = 0;                 // legacy tests: joints start together, from stow
+    c.joints[1] = ArmParams::ArmJointParams{ 21, 500, 2400, 0.0f, 180.0f, -20.0f, 110.0f, 30.0f, +1, 40.0f, 1.0f };   // legacy tests: 1:1 shoulder
+    c.bootAngles = c.stowAngles;
     return c;
 }
 
@@ -416,7 +418,7 @@ static void test_soft_start()
     uint32_t now = 0;
     arm.update(now);
     CHECK(s.hasPosition() && !e.hasPosition() && !b.hasPosition(), "first update: shoulder only");
-    CHECK(near(s.getAngle(), c.joints[1].servoZeroDeg + 60.0f, 0.01f), "first shoulder pulse is at the BOOT pose, not stow");
+    CHECK(near(s.getAngle(), c.joints[1].servoZeroDeg + c.joints[1].gearRatio * 60.0f, 0.01f), "first shoulder pulse is at the BOOT pose, not stow");
 
     float maxStep = 0, last = s.getAngle(); bool elbowStartedLate = false, baseLast = false;
     for (int i = 0; i < 6000 && !arm.bootMoveDone(); ++i)
@@ -431,7 +433,7 @@ static void test_soft_start()
     CHECK(arm.bootMoveDone(), "boot move finished");
     CHECK(near(arm.jointAngle(ArmJoint::SHOULDER), c.stowAngles.shoulderDeg, 0.01f) &&
           near(arm.jointAngle(ArmJoint::ELBOW),    c.stowAngles.elbowDeg,    0.01f), "ended in stow");
-    CHECK(maxStep <= 0.11f, "shoulder never faster than ~10 deg/s (max step per 10 ms = %.3f deg)", maxStep);
+    CHECK(maxStep <= 0.11f * c.joints[1].gearRatio, "shoulder joint never faster than ~10 deg/s (max servo step per 10 ms = %.3f deg)", maxStep);
     CHECK(now < 8000, "reasonable duration (%u ms)", (unsigned)now);
 
     // a command during the boot move is accepted and still ramped
@@ -457,7 +459,7 @@ static void test_config_guard()
         return ok && b.hasPosition() == false;       // init() never sends a pulse
     };
     const char* err = nullptr;
-    CHECK(tryInit(defaultConfig()), "default 180 profile is valid");
+    CHECK(tryInit(defaultConfig()), "the default configuration (shoulder 2:1, boot at servo centre) is valid");
 
     // 120 deg servos with the joint ranges of a 180 deg arm: must be refused, no pulse
     ArmConfig bad = defaultConfig();
@@ -467,8 +469,8 @@ static void test_config_guard()
     // the 120 deg profile from arm_params.hpp is accepted
     ArmConfig ok120 = defaultConfig();
     const float mn[3] = {-55, -10, 10}, mx[3] = {55, 100, 120}, zr[3] = {60, 15, -5};
-    for (int i = 0; i < 3; ++i) { auto& j = ok120.joints[i]; j.servoMaxAngleDeg = 120; j.minPulseUs = 1000; j.maxPulseUs = 2000; j.minDeg = mn[i]; j.maxDeg = mx[i]; j.servoZeroDeg = zr[i]; }
-    ok120.stowAngles = ok120.bootAngles = { 100.0f, 120.0f };
+    for (int i = 0; i < 3; ++i) { auto& j = ok120.joints[i]; j.servoMaxAngleDeg = 120; j.minPulseUs = 1000; j.maxPulseUs = 2000; j.minDeg = mn[i]; j.maxDeg = mx[i]; j.servoZeroDeg = zr[i]; j.gearRatio = 1.0f; }
+    ok120.stowAngles = { 100.0f, 120.0f }; ok120.bootAngles = { 90.0f, 100.0f };
     CHECK(tryInit(ok120, &err), "120 deg profile is accepted (%s)", err ? err : "");
 
     // every kind of mistake is caught
@@ -492,6 +494,66 @@ static void test_config_guard()
     CHECK(minS >= 0.0f && maxS <= 120.0f, "servo command stayed in 0..120 (%.1f..%.1f)", minS, maxS);
 }
 
+// =====================================================================================
+static void test_gear_ratio_and_boot_zone()
+{
+    std::printf("[11] shoulder gear ratio 2:1 and safe boot zone\n");
+    ArmConfig c = defaultConfig();
+    c.bootStaggerMs = 0;
+    const float R = c.joints[1].gearRatio, Z = c.joints[1].servoZeroDeg;
+    CHECK(near(R, 2.0f, 0.001f), "default shoulder ratio is 2");
+
+    ServoMotorDriver b(Rig::mk(c.joints[0], 5)), s(Rig::mk(c.joints[1], 6)), e(Rig::mk(c.joints[2], 7));
+    ArmControl arm(b, s, e, c);
+    CHECK(arm.init(), "init ok");
+    uint32_t now = 0; arm.update(now);
+    CHECK(near(s.getAngle(), 90.0f, 0.01f) && near(e.getAngle(), 90.0f, 0.01f) && near(b.getAngle(), 90.0f, 0.01f),
+          "first pulses sit at servo CENTRE (%.1f / %.1f / %.1f)", s.getAngle(), e.getAngle(), b.getAngle());
+
+    float worst = 0;
+    for (int i = 0; i < 4000 && !arm.bootMoveDone(); ++i)
+    { now += 10; arm.update(now); worst = std::max(worst, std::fabs(s.getAngle() - (Z + R * arm.jointAngle(ArmJoint::SHOULDER)))); }
+    CHECK(arm.bootMoveDone() && near(s.getAngle(), Z + R * c.stowAngles.shoulderDeg, 0.01f), "soft move ends in stow (servo %.1f)", s.getAngle());
+    CHECK(worst < 0.001f, "servo = zero + 2 x joint at every step");
+
+    CHECK(arm.moveShoulderElbowTo(60.0f, 90.0f) == ArmStatus::OK, "move accepted");
+    for (int i = 0; i < 4000 && arm.isMoving(); ++i) { now += 10; arm.update(now); }
+    CHECK(near(s.getAngle(), Z + R * 60.0f, 0.01f), "joint 60 -> servo %.1f (1 joint deg = 2 servo deg)", s.getAngle());
+
+    // joint speed is a JOINT speed: the shoulder servo moves twice as fast
+    arm.moveShoulderElbowTo(c.joints[1].minDeg + 5.0f, 90.0f);
+    float maxStep = 0, last = s.getAngle();
+    for (int i = 0; i < 4000 && arm.isMoving(); ++i) { now += 10; arm.update(now); maxStep = std::max(maxStep, std::fabs(s.getAngle() - last)); last = s.getAngle(); }
+    CHECK(maxStep <= R * c.joints[1].maxSpeedDegPerSec * 0.01f + 0.01f, "servo step per 10 ms <= 2 x joint speed (%.3f)", maxStep);
+
+    // far beyond the window: never a servo angle outside 0..180
+    float lo = 1e9f, hi = -1e9f;
+    arm.moveShoulderElbowTo(500.0f, 90.0f);
+    for (int i = 0; i < 4000; ++i) { now += 10; arm.update(now); lo = std::min(lo, s.getAngle()); hi = std::max(hi, s.getAngle()); }
+    CHECK(lo >= 0.0f && hi <= 180.0f, "servo stays within 0..180 (%.1f..%.1f)", lo, hi);
+
+    // the guard
+    auto tryInit = [](const ArmConfig& cc, const char** err)
+    {
+        ServoMotorDriver b2(Rig::mk(cc.joints[0], 5)), s2(Rig::mk(cc.joints[1], 6)), e2(Rig::mk(cc.joints[2], 7));
+        ArmControl a2(b2, s2, e2, cc);
+        const bool ok = a2.init();
+        static char msg[160]; msg[0] = 0; if (a2.configError()) std::snprintf(msg, sizeof msg, "%s", a2.configError());
+        *err = msg; return ok;
+    };
+    const char* err = nullptr;
+    ArmConfig g = defaultConfig(); g.joints[1].minDeg = -20.0f; g.joints[1].maxDeg = 110.0f;
+    CHECK(!tryInit(g, &err), "2:1 with a 130 deg joint range is refused: %s", err);
+    g = defaultConfig(); g.joints[1].gearRatio = 0.0f;
+    CHECK(!tryInit(g, &err), "ratio 0 is refused: %s", err);
+    g = defaultConfig(); g.bootAngles = { 104.0f, 80.0f };
+    CHECK(!tryInit(g, &err), "boot pose near a servo end (shoulder servo 173) is refused: %s", err);
+    g = defaultConfig(); g.bootAngles = { 62.5f, 138.0f };
+    CHECK(tryInit(g, &err), "boot elbow 138 (servo 148, inside the margin) is accepted");
+    g = defaultConfig(); g.baseStartDeg = 85.0f;
+    CHECK(!tryInit(g, &err), "base start at servo 175 is refused: %s", err);
+}
+
 int main()
 {
     test_rotation_is_gated();
@@ -504,6 +566,7 @@ int main()
     test_presets_still_work();
     test_soft_start();
     test_config_guard();
+    test_gear_ratio_and_boot_zone();
     std::printf("\n%d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;
 }

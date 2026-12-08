@@ -17,7 +17,7 @@
 //      reach  = horizontal distance from the BASE axis to the grasp point
 //      height = grasp-point height above the reference ground (z = 0)
 //
-//  servo angle = servoZeroDeg + direction * jointAngle        (one calibration layer only)
+//  servo angle = servoZeroDeg + direction * gearRatio * jointAngle   (gearRatio = servo degrees per joint degree)
 // =====================================================================================
 
 namespace ArmParams
@@ -48,7 +48,9 @@ namespace ArmParams
         float    maxDeg;                // joint-space limit (high)
         float    servoZeroDeg;          // servo angle that corresponds to joint angle 0
         int8_t   direction;             // +1 or -1
-        float    maxSpeedDegPerSec;     // speed limit for this joint
+        float    maxSpeedDegPerSec;     // speed limit for this joint (JOINT degrees/s; the servo moves gearRatio x faster)
+        float    gearRatio = 1.0f;      // servo degrees per joint degree: 1 = direct drive, 2 = 20T servo gear -> 40T joint gear.
+                                        // A ratio > 1 divides the joint travel: joint travel <= servo span / gearRatio.
     };
 
     struct ArmConfig
@@ -59,6 +61,7 @@ namespace ArmParams
         ArmAngles       bootAngles;     // pose the firmware ASSUMES the arm is in at power-up (its resting pose)
         float           bootSpeedDegPerSec;   // speed of the soft move from bootAngles to stowAngles
         uint16_t        bootStaggerMs;        // delay between the first pulse of each joint (limits the inrush current)
+        float           bootServoMarginDeg;   // the first pulse must stay at least this far from either servo end
         ArmAngles       stowAngles;     // shoulder/elbow target after power-up and for stow()
         ArmAngles       carryAngles;    // shoulder/elbow for carry() (safe to drive)
         ArmAngles       rotateAngles;   // shoulder/elbow for rotatePos(): the ONLY pose the base may rotate in
@@ -89,15 +92,23 @@ namespace ArmParams
     // =================================================================================
     //                                   pin  minUs maxUs sMin  sMax  jMin   jMax  sZero dir speed
     // ---- JOINT SERVOS (all four are 180 deg servos) -----------------------------------------
-    // Field order: pin, minPulseUs, maxPulseUs, servoMinDeg, servoMaxDeg, minDeg, maxDeg, servoZeroDeg, direction, maxSpeedDegPerSec
+    // Field order: pin, minPulseUs, maxPulseUs, servoMinDeg, servoMaxDeg, minDeg, maxDeg, servoZeroDeg, direction,
+    //              maxSpeedDegPerSec (joint deg/s), gearRatio
+    // servo angle = servoZeroDeg + direction * gearRatio * jointAngle
+    //
+    // SHOULDER: 2:1 reduction (20T on the servo -> 40T on the joint). The servo's 180 deg become only 90 deg of
+    //   joint travel (minus end margins), so the placeholder window below is 85 deg (joint 20..105 -> servo 5..175).
+    //   TODO(mech): choose the real window from CAD (it must cover stow, carry, rotate, the ground pick and the
+    //   300 mm platform) and recompute servoZeroDeg = 90 - direction * gearRatio * (minDeg+maxDeg)/2.
+    // BASE: 1:1 direct drive.   ELBOW: crank linkage, modelled as 1:1 for now (TODO: lookup table, nonlinear).
     // TODO(verify on the bench): the pulse range 500..2400 us is only the usual 180 deg value - find the real
     //   end pulses with gripper_serial's 'p' command (no horn, no load) before the first power-up of the arm.
     // TODO(mech): joint limits, servoZeroDeg and direction are placeholders (angles not measured yet).
-    // ArmControl::init() REFUSES to start (and says why) if any joint limit, zero offset or pose would map
-    // outside the servo's span or pulse range.
-    constexpr ArmJointParams BASE_JOINT     = { 19, 500, 2400, 0.0f, 180.0f, -90.0f,  90.0f, 90.0f, +1, 60.0f };
-    constexpr ArmJointParams SHOULDER_JOINT = { 21, 500, 2400, 0.0f, 180.0f, -20.0f, 110.0f, 30.0f, +1, 40.0f };
-    constexpr ArmJointParams ELBOW_JOINT    = { 22, 500, 2400, 0.0f, 180.0f,   0.0f, 140.0f, 10.0f, +1, 50.0f };
+    // ArmControl::init() REFUSES to start (and says why) if any joint limit, zero offset, ratio or pose would map
+    // outside the servo's span or pulse range, or if the boot pose is too close to a servo end.
+    constexpr ArmJointParams BASE_JOINT     = { 19, 500, 2400, 0.0f, 180.0f, -90.0f,  90.0f,  90.0f, +1, 60.0f, 1.0f };
+    constexpr ArmJointParams SHOULDER_JOINT = { 21, 500, 2400, 0.0f, 180.0f,  20.0f, 105.0f, -35.0f, +1, 40.0f, 2.0f };
+    constexpr ArmJointParams ELBOW_JOINT    = { 22, 500, 2400, 0.0f, 180.0f,   0.0f, 140.0f,  10.0f, +1, 50.0f, 1.0f };
 
     constexpr float     BASE_START_DEG = 0.0f;
     constexpr ArmAngles STOW_ANGLES    = { 100.0f, 130.0f };   // folded, parked   TODO(mech)
@@ -110,7 +121,9 @@ namespace ArmParams
     //   * Arm is anywhere else          -> ONE unavoidable jump (|real pose - BOOT_ANGLES|), then gentle.
     // So BOOT_ANGLES must be a pose the arm ALWAYS returns to when switched off: the pose it rests
     // in on its cradle / hard stop with the servos limp. Equal to STOW_ANGLES = no soft move.
-    constexpr ArmAngles BOOT_ANGLES        = { 100.0f, 130.0f };   // TODO(mech) resting pose when powered off
+    constexpr ArmAngles BOOT_ANGLES        = { 62.5f, 80.0f };     // PLACEHOLDER = servo CENTRE (servo 90 deg) of shoulder and elbow,
+                                                                   // the safest first pulse. TODO(mech): replace with the real resting pose.
+    constexpr float     BOOT_SERVO_MARGIN_DEG = 10.0f;             // guard: the first pulse must be >= 10 deg from a servo end
     constexpr float     BOOT_SPEED_DEG_S   = 12.0f;                // slow, gentle
     constexpr uint16_t  BOOT_STAGGER_MS    = 400;                  // pause between joints' first pulses
     constexpr ArmAngles CARRY_ANGLES   = {  60.0f,  90.0f };   // compact, safe to drive   TODO(mech)
@@ -167,6 +180,7 @@ namespace ArmParams
         c.bootAngles   = BOOT_ANGLES;
         c.bootSpeedDegPerSec = BOOT_SPEED_DEG_S;
         c.bootStaggerMs      = BOOT_STAGGER_MS;
+        c.bootServoMarginDeg = BOOT_SERVO_MARGIN_DEG;
         c.stowAngles   = STOW_ANGLES;
         c.carryAngles  = CARRY_ANGLES;
         c.rotateAngles = ROTATE_ANGLES;

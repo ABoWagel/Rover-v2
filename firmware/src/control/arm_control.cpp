@@ -416,17 +416,20 @@ ArmStatus ArmControl::moveBaseTo(float angleDeg)
 
 // ====================================================================================
 //  Kinematics: planar 2-link arm in the vertical plane (base yaw is separate)
-//    th1 = shoulder elevation,  th2 = elbow angle relative to the upper arm (CCW +)
-//    elbow "bend" (our joint angle) = -th2, so elbow-up has a positive bend.
+//    th1 = shoulder elevation (upper arm from horizontal, + up),  phi = forearm angle from horizontal (+ up).
+//    elbowAbsolute = true : the elbow joint value IS phi (set only by the elbow servo).
+//    elbowAbsolute = false: the elbow joint value is the bend relative to the upper arm, phi = th1 - bend.
+//    The tracked point is the wrist pivot; the grasp point = wrist + tool offset (fixed in the world frame,
+//    because the gripper always stays horizontal).
 // ====================================================================================
 void ArmControl::forwardKinematics(float shoulderDeg, float elbowDeg, float& reach, float& height) const
 {
     const auto& g = cfg.geometry;
     const float th1 = shoulderDeg * DEG2RAD;
-    const float th2 = -elbowDeg   * DEG2RAD;
+    const float phi = g.elbowAbsolute ? elbowDeg * DEG2RAD : th1 - elbowDeg * DEG2RAD;   // forearm angle from horizontal
 
-    reach  = g.shoulderRadialOffsetMm + g.upperArmLengthMm * std::cos(th1) + g.forearmLengthMm * std::cos(th1 + th2);
-    height = g.shoulderHeightMm       + g.upperArmLengthMm * std::sin(th1) + g.forearmLengthMm * std::sin(th1 + th2);
+    reach  = g.shoulderRadialOffsetMm + g.upperArmLengthMm * std::cos(th1) + g.forearmLengthMm * std::cos(phi) + g.toolOffsetReachMm;
+    height = g.shoulderHeightMm       + g.upperArmLengthMm * std::sin(th1) + g.forearmLengthMm * std::sin(phi) + g.toolOffsetHeightMm;
 }
 
 float ArmControl::reachMm()  const { float r, h; forwardKinematics(current[1], current[2], r, h); return r; }
@@ -444,8 +447,8 @@ ArmStatus ArmControl::ikBranch(float reachMm, float heightMm, bool elbowUp, ArmP
     if (reachMm  < g.minReachMm)  return ArmStatus::REACH_OUT_OF_RANGE;
     if (heightMm < g.minHeightMm) return ArmStatus::HEIGHT_OUT_OF_RANGE;
 
-    const float pr = reachMm  - g.shoulderRadialOffsetMm;    // relative to the shoulder axis
-    const float pz = heightMm - g.shoulderHeightMm;
+    const float pr = reachMm  - g.toolOffsetReachMm  - g.shoulderRadialOffsetMm;    // wrist pivot relative to the shoulder axis
+    const float pz = heightMm - g.toolOffsetHeightMm - g.shoulderHeightMm;
 
     float c = (pr * pr + pz * pz - L1 * L1 - L2 * L2) / (2.0f * L1 * L2);
     if (c >  1.0f + 1e-4f) return ArmStatus::OUT_OF_REACH;
@@ -455,7 +458,7 @@ ArmStatus ArmControl::ikBranch(float reachMm, float heightMm, bool elbowUp, ArmP
     const float th2 = std::acos(c) * (elbowUp ? -1.0f : 1.0f);
     const float th1 = std::atan2(pz, pr) - std::atan2(L2 * std::sin(th2), L1 + L2 * std::cos(th2));
     const float sh  =  th1 * RAD2DEG;
-    const float el  = -th2 * RAD2DEG;
+    const float el  = g.elbowAbsolute ? (th1 + th2) * RAD2DEG : -th2 * RAD2DEG;   // forearm angle from horizontal, or bend
 
     const auto& js = cfg.joints[1];
     const auto& je = cfg.joints[2];
@@ -521,8 +524,9 @@ ArmStatus ArmControl::moveToPreset(size_t presetIndex)
 // ====================================================================================
 bool ArmControl::currentBranchUp() const
 {
-    if (current[2] >  0.5f) return true;
-    if (current[2] < -0.5f) return false;
+    const float bend = cfg.geometry.elbowAbsolute ? current[1] - current[2] : current[2];   // + = elbow up
+    if (bend >  0.5f) return true;
+    if (bend < -0.5f) return false;
     return cfg.geometry.preferElbowUp;               // almost straight: no preference from the pose
 }
 

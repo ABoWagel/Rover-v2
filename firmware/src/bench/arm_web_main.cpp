@@ -66,6 +66,11 @@ void setup()
         return;
     }
 
+#ifdef ARM_BENCH_PROFILE
+    Serial.println(F("PROFILE      : BENCH - every joint limited to +-30 servo deg around centre; stow = carry = rotate = boot"));
+#else
+    Serial.println(F("PROFILE      : FULL (calibrated limits) - only use after the bench calibration"));
+#endif
     // SOFT START: init() sent no pulse. The first pulses go out one joint at a time (shoulder, elbow, base,
     // ArmParams::BOOT_STAGGER_MS apart) at the ASSUMED boot pose; the slow move to stow then runs in loop().
     Serial.printf("Soft start   : assuming boot pose sh %.0f / el %.0f deg, then moving to stow at %.0f deg/s\n",

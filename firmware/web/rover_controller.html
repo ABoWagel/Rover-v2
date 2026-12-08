@@ -138,7 +138,7 @@ button:active{background:#212c42}button:disabled{opacity:.4}
   <div class="armctl">
    <div id="gArm">
    <div class="r"><svg class="ic"><use href="#arm"/></svg><span class="lab" id="l1">Shoulder</span><div class="sl"><input id="s1" type="range"><i class="a" id="a1"></i></div><span class="val" id="v1"></span></div>
-   <div class="r"><svg class="ic"><use href="#arm"/></svg><span class="lab" id="l2">Elbow</span><div class="sl"><input id="s2" type="range"><i class="a" id="a2"></i></div><span class="val" id="v2"></span></div>
+   <div class="r"><svg class="ic"><use href="#arm"/></svg><span class="lab" id="l2">Forearm</span><div class="sl"><input id="s2" type="range"><i class="a" id="a2"></i></div><span class="val" id="v2"></span></div>
    </div>
    <div class="bd" id="gBase"><div class="hl" id="bTxt">Base 0°</div><div class="dr"><svg class="dial" id="dB" viewBox="-64 -64 128 128" aria-label="Arm base rotation"></svg></div></div>
   </div><hr>
@@ -154,9 +154,9 @@ const CFG={
   // All values below are illustrative frontend defaults, NOT hardware specs. The robot validates and enforces its own limits.
   chassis:{maxLinearMps:0.5,maxRotDps:90,deadzone:0.08,referenceHeading:0},   // joystick output is scaled to m/s before sending
   gripper:{min:48,max:79,step:0.5,speedMmps:20},                          // fallback; /api/status values win
-  arm:{shoulderH:153,radialOff:15,L1:170,L2:250,elbowUp:true,                  // mm
+  arm:{shoulderH:153,radialOff:15,L1:170,L2:130,elbowUp:true,elbowAbs:true,tool:{dx:0,dz:0},                  // mm
        shoulder:{min:20,max:105,offset:0,speed:40},                          // deg, deg/s; offset = drawn angle minus joint angle
-       elbow:{min:0,max:140,offset:0,speed:50},
+       elbow:{min:-85,max:85,offset:0,speed:50},
        base:{min:-90,max:90,speed:60,dialSign:1},                              // firmware base angle; dialSign 1 = clockwise on screen is positive (use -1 if the real base turns the other way)
        ws:{reach:[50,500],height:[0,650]},                                    // workspace limits (mm) used until /api/status reports live limits
        view:[-90,-440,640,470],                                               // sketch viewBox (x, y, w, h) in mm
@@ -174,7 +174,7 @@ let S=null,online=false,fails=0,mode='joint',jsOn=false,drv={vx:0,vy:0},drag={},
 
 /* ---- demo rover: open this page with #demo to try the UI without hardware ---- */
 const sim={bat:84,mode:'manual',hdg:0,hdgT:0,rotating:false,grip:{w:42,t:42,min:0,max:120},
- arm:{sh:45,el:70,base:0,tsh:45,tel:70,tbase:0,pend:false,rot:false,lim:{h:[2,597],r:[165,495]}}};
+ arm:{sh:45,el:-25,base:0,tsh:45,tel:-25,tbase:0,pend:false,rot:false,lim:{h:[2,597],r:[165,495]}}};
 function simCmd(u,p){const a=sim.arm,n=k=>+p[k],C=CFG.api;
  if(u==C.estop)sim.mode='estop';else if(u==C.reset)sim.mode='manual';else if(u==C.auto)sim.mode='auto';
  else if(u==C.gripper)sim.grip.t=n('mm');else if(u==C.rotate)sim.hdgT=n('deg');
@@ -272,11 +272,11 @@ $('#mJ').onclick=()=>setMode('joint');$('#mC').onclick=()=>setMode('cart');
 function setMode(m){mode=m;$('#mJ').classList.toggle('sel',m=='joint');$('#mC').classList.toggle('sel',m!='joint');drag={};render()}
 $('#gPre').innerHTML=A.presets.map((p,i)=>`<button data-i="${i}" aria-label="${p.n} ${p.s}"><svg class="ic"><use href="#${p.i}"/></svg><span>${p.n}<br><small>${p.s}</small></span></button>`).join('');
 document.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{preset=+b.dataset.i;cmd(CFG.api.preset,{i:preset},'ar')});
-const fk=(sh,el)=>{const a=(sh+A.shoulder.offset)*D,b=a-(el+A.elbow.offset)*D,x1=A.radialOff+A.L1*Math.cos(a),z1=A.shoulderH+A.L1*Math.sin(a);return[[A.radialOff,A.shoulderH],[x1,z1],[x1+A.L2*Math.cos(b),z1+A.L2*Math.sin(b)],b]};
+const fk=(sh,el)=>{const a=(sh+A.shoulder.offset)*D,b=A.elbowAbs?(el+A.elbow.offset)*D:a-(el+A.elbow.offset)*D,x1=A.radialOff+A.L1*Math.cos(a),z1=A.shoulderH+A.L1*Math.sin(a);return[[A.radialOff,A.shoulderH],[x1,z1],[x1+A.L2*Math.cos(b)+A.tool.dx,z1+A.L2*Math.sin(b)+A.tool.dz],b]};   // elbow = forearm angle from horizontal (elbowAbs) or bend; tool = wrist-to-grasp offset
 /* inverse kinematics (same model the robot uses): returns joint angles or null if outside workspace / joint limits */
 function ik(x,z){if(x<A.ws.reach[0]||x>A.ws.reach[1]||z<A.ws.height[0]||z>A.ws.height[1])return null;
-  const pr=x-A.radialOff,pz=z-A.shoulderH,c=(pr*pr+pz*pz-A.L1*A.L1-A.L2*A.L2)/(2*A.L1*A.L2);if(c>1||c<-1)return null;
-  const t2=Math.acos(c)*(A.elbowUp?-1:1),t1=Math.atan2(pz,pr)-Math.atan2(A.L2*Math.sin(t2),A.L1+A.L2*Math.cos(t2)),sh=t1/D-A.shoulder.offset,el=-t2/D-A.elbow.offset;
+  const pr=x-A.tool.dx-A.radialOff,pz=z-A.tool.dz-A.shoulderH,c=(pr*pr+pz*pz-A.L1*A.L1-A.L2*A.L2)/(2*A.L1*A.L2);if(c>1||c<-1)return null;
+  const t2=Math.acos(c)*(A.elbowUp?-1:1),t1=Math.atan2(pz,pr)-Math.atan2(A.L2*Math.sin(t2),A.L1+A.L2*Math.cos(t2)),sh=t1/D-A.shoulder.offset,el=(A.elbowAbs?(t1+t2):-t2)/D-A.elbow.offset;
   return sh<A.shoulder.min-.05||sh>A.shoulder.max+.05||el<A.elbow.min-.05||el>A.elbow.max+.05?null:{sh,el}}
 const span=(f,lo,hi)=>{let a=null,b=null;for(let v=lo;v<=hi;v+=4)if(f(v)){if(a==null)a=v;b=v}return a==null?[lo,hi]:[a,b]};
 const link=(P,c,w,dash)=>P.slice(0,-1).map((p,i)=>`<line x1="${p[0]}" y1="${-p[1]}" x2="${P[i+1][0]}" y2="${-P[i+1][1]}" stroke="${c}" stroke-width="${w}" stroke-linecap="round" ${dash?'stroke-dasharray="16 12"':''}/>`).join('');
@@ -311,7 +311,7 @@ function render(){
   $('#start').disabled=!(o&&m==='manual'&&!needsAck&&chOk);es.classList.toggle('act',est);$('#start').textContent=au?'AUTO RUN':'START';es.lastChild.textContent=est?'RESET':'E-STOP';
   if(S?.hdg!=null){const t=S.hdgT??S.hdg,tg=rot&&hdgT!=null?hdgT:t;dH.set(S.hdg,tg);$('#hTxt').innerHTML=`${S.hdg.toFixed(0)}°`+(Math.abs(wrap(tg-S.hdg))>1?` <i>→ ${tg.toFixed(0)}°</i>`:'');if(!rot)hdgT=null}
   if(g){const lo=g.min??CFG.gripper.min,hi=g.max??CFG.gripper.max;$('#gW').textContent=g.w.toFixed(0);$('#gT').textContent='target '+g.t.toFixed(1)+' mm';$('#gMin').textContent=lo+' mm';$('#gMax').textContent=hi+' mm';setSl('gS','gA',lo,hi,g.t,g.w,CFG.gripper.step)}
-  if(a){const J=mode=='joint';$('#l1').textContent=J?'Shoulder':'X Reach';$('#l2').textContent=J?'Elbow':'Z Height';
+  if(a){const J=mode=='joint';$('#l1').textContent=J?'Shoulder':'X Reach';$('#l2').textContent=J?'Forearm':'Z Height';
     if(J){setSl('s1','a1',A.shoulder.min,A.shoulder.max,a.tsh,a.sh,1);setSl('s2','a2',A.elbow.min,A.elbow.max,a.tel,a.el,1);
       $('#v1').innerHTML=fmt(a.sh,+$('#s1').value,'°');$('#v2').innerHTML=fmt(a.el,+$('#s2').value,'°')}
     else{const p=fk(a.sh,a.el)[2],q=fk(a.tsh??a.sh,a.tel??a.el)[2],r=a.lim?.r||span(v=>ik(v,p[1]),A.ws.reach[0],A.ws.reach[1]),h=a.lim?.h||span(v=>ik(p[0],v),A.ws.height[0],A.ws.height[1]);setSl('s1','a1',r[0],r[1],q[0],p[0],1);setSl('s2','a2',h[0],h[1],q[1],p[1],1);

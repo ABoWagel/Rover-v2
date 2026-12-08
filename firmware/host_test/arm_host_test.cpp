@@ -24,7 +24,11 @@ static ArmConfig makeCfg(bool confirmed)
     ArmConfig c = defaultConfig();
     c.geometry.confirmed = confirmed;
     c.bootStaggerMs = 0;                 // legacy tests: joints start together, from stow
-    c.joints[1] = ArmParams::ArmJointParams{ 21, 500, 2400, 0.0f, 180.0f, -20.0f, 110.0f, 30.0f, +1, 40.0f, 1.0f };   // legacy tests: 1:1 shoulder
+    c.geometry.elbowAbsolute = false; c.geometry.forearmLengthMm = 250.0f;                     // legacy tests: relative elbow, 250 mm forearm,
+    c.geometry.toolOffsetReachMm = 0.0f; c.geometry.toolOffsetHeightMm = 0.0f;                // no tool offset
+    c.joints[1] = ArmParams::ArmJointParams{ 21, 500, 2400, 0.0f, 180.0f, -20.0f, 110.0f, 30.0f, +1, 40.0f, 1.0f };   // 1:1 shoulder
+    c.joints[2] = ArmParams::ArmJointParams{ 22, 500, 2400, 0.0f, 180.0f,   0.0f, 140.0f, 10.0f, +1, 50.0f, 1.0f };   // elbow = bend 0..140
+    c.stowAngles = { 100.0f, 130.0f }; c.carryAngles = { 60.0f, 90.0f }; c.rotateAngles = { 90.0f, 120.0f };
     c.bootAngles = c.stowAngles;
     return c;
 }
@@ -405,7 +409,7 @@ static void test_soft_start()
 {
     std::printf("[9] soft start: staggered first pulses, slow move boot -> stow\n");
     ArmConfig c = defaultConfig();
-    c.bootAngles = { 60.0f, 60.0f };          // arm rests folded differently from stow
+    c.bootAngles = { 60.0f, 0.0f };           // arm rests folded differently from stow
     c.bootSpeedDegPerSec = 10.0f;
     c.bootStaggerMs = 400;
 
@@ -470,7 +474,7 @@ static void test_config_guard()
     ArmConfig ok120 = defaultConfig();
     const float mn[3] = {-55, -10, 10}, mx[3] = {55, 100, 120}, zr[3] = {60, 15, -5};
     for (int i = 0; i < 3; ++i) { auto& j = ok120.joints[i]; j.servoMaxAngleDeg = 120; j.minPulseUs = 1000; j.maxPulseUs = 2000; j.minDeg = mn[i]; j.maxDeg = mx[i]; j.servoZeroDeg = zr[i]; j.gearRatio = 1.0f; }
-    ok120.stowAngles = { 100.0f, 120.0f }; ok120.bootAngles = { 90.0f, 100.0f };
+    ok120.stowAngles = { 100.0f, 120.0f }; ok120.bootAngles = { 90.0f, 100.0f }; ok120.carryAngles = { 60.0f, 90.0f }; ok120.rotateAngles = { 90.0f, 120.0f };
     CHECK(tryInit(ok120, &err), "120 deg profile is accepted (%s)", err ? err : "");
 
     // every kind of mistake is caught
@@ -548,10 +552,49 @@ static void test_gear_ratio_and_boot_zone()
     CHECK(!tryInit(g, &err), "ratio 0 is refused: %s", err);
     g = defaultConfig(); g.bootAngles = { 104.0f, 80.0f };
     CHECK(!tryInit(g, &err), "boot pose near a servo end (shoulder servo 173) is refused: %s", err);
-    g = defaultConfig(); g.bootAngles = { 62.5f, 138.0f };
-    CHECK(tryInit(g, &err), "boot elbow 138 (servo 148, inside the margin) is accepted");
+    g = defaultConfig(); g.bootAngles = { 62.5f, 75.0f };
+    CHECK(tryInit(g, &err), "boot elbow 75 (servo 165, inside the margin) is accepted");
     g = defaultConfig(); g.baseStartDeg = 85.0f;
     CHECK(!tryInit(g, &err), "base start at servo 175 is refused: %s", err);
+}
+
+// =====================================================================================
+static void test_absolute_elbow_and_tool_offset()
+{
+    std::printf("[12] absolute elbow (forearm angle from horizontal) + tool offset\n");
+    ArmConfig c = defaultConfig(); c.bootStaggerMs = 0; c.geometry.confirmed = true;
+    c.geometry.toolOffsetReachMm = 64.0f; c.geometry.toolOffsetHeightMm = -20.0f;
+    CHECK(c.geometry.elbowAbsolute, "default is the absolute elbow");
+    ServoMotorDriver b(Rig::mk(c.joints[0], 5)), s(Rig::mk(c.joints[1], 6)), e(Rig::mk(c.joints[2], 7));
+    ArmControl arm(b, s, e, c);
+    CHECK(arm.init(), "init ok");
+    uint32_t now = 0; arm.update(now);
+    for (int i = 0; i < 6000 && !arm.bootMoveDone(); ++i) { now += 10; arm.update(now); }
+    CHECK(near(e.getAngle(), c.joints[2].servoZeroDeg + c.stowAngles.elbowDeg, 0.01f), "elbow servo = zero + forearm angle (%.1f)", e.getAngle());
+
+    // shoulder alone: the forearm keeps its angle, so the elbow servo must not move
+    const float e0 = e.getAngle(), s0 = s.getAngle();
+    arm.moveShoulderElbowTo(60.0f, arm.jointAngle(ArmJoint::ELBOW));
+    for (int i = 0; i < 4000 && arm.isMoving(); ++i) { now += 10; arm.update(now); }
+    CHECK(std::fabs(s.getAngle() - s0) > 10.0f && near(e.getAngle(), e0, 0.001f), "shoulder moved (%.0f -> %.0f), elbow servo unchanged (%.1f)", s0, s.getAngle(), e.getAngle());
+
+    // IK -> FK round trip, tool offset included
+    float maxErr = 0; int n = 0;
+    for (float r = 150; r <= 330; r += 30) for (float z = 60; z <= 300; z += 30)
+    {
+        ArmParams::ArmAngles q; if (arm.solveIK(r, z, q) != ArmStatus::OK) continue;
+        float rr, hh; arm.forwardKinematics(q.shoulderDeg, q.elbowDeg, rr, hh);
+        maxErr = std::max(maxErr, std::max(std::fabs(rr - r), std::fabs(hh - z))); ++n;
+    }
+    CHECK(n > 20 && maxErr < 0.01f, "IK->FK matches on %d points (max error %.4f mm)", n, maxErr);
+
+    // straight vertical line keeps the reach
+    float r0, h0; arm.forwardKinematics(arm.jointAngle(ArmJoint::SHOULDER), arm.jointAngle(ArmJoint::ELBOW), r0, h0);
+    ArmStatus st = arm.moveVertical(h0 + 20.0f);
+    float worst = 0;
+    for (int i = 0; i < 4000 && arm.isMoving(); ++i)
+    { now += 10; arm.update(now); float r, h; arm.forwardKinematics(arm.jointAngle(ArmJoint::SHOULDER), arm.jointAngle(ArmJoint::ELBOW), r, h); worst = std::max(worst, std::fabs(r - r0)); }
+    CHECK(st == ArmStatus::OK && worst < 1.0f, "vertical move holds the reach (%.2f mm drift, status %d)", worst, (int)st);
 }
 
 int main()
@@ -567,6 +610,7 @@ int main()
     test_soft_start();
     test_config_guard();
     test_gear_ratio_and_boot_zone();
+    test_absolute_elbow_and_tool_offset();
     std::printf("\n%d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;
 }

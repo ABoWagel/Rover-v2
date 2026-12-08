@@ -30,11 +30,16 @@ namespace ArmParams
         float shoulderHeightMm;         // shoulder axis height above z = 0
         float shoulderRadialOffsetMm;   // horizontal distance base axis -> shoulder axis (0 if on-axis)
         float upperArmLengthMm;         // shoulder axis -> elbow axis
-        float forearmLengthMm;          // elbow axis -> grasp point (include the gripper!)
+        float forearmLengthMm;          // elbow axis -> TRACKED point (wrist pivot); the grasp point is this + the tool offset
         float minReachMm;               // grasp point may not come closer than this to the base axis (chassis/base clearance)
         float minHeightMm;              // grasp point AND elbow may not go below this height (ground clearance)
         bool  preferElbowUp;            // preferred IK solution (the other one is the fallback)
         bool  confirmed;                // false = reach/height commands are REFUSED
+        bool  elbowAbsolute;            // true : the ELBOW joint value is the forearm's angle from HORIZONTAL (+ up), set only by the
+                                        //        elbow servo (parallel linkage: moving the shoulder does not turn the forearm).
+                                        // false: the elbow value is the bend relative to the upper arm (forearm = shoulder - bend).
+        float toolOffsetReachMm;        // grasp point minus tracked point (wrist pivot), horizontal, forward +. The gripper stays
+        float toolOffsetHeightMm;       // horizontal, so this offset is fixed in the world frame. vertical, up +.
     };
 
     struct ArmJointParams
@@ -75,7 +80,10 @@ namespace ArmParams
     constexpr float SHOULDER_HEIGHT_MM         = 153.0f;   // CONFIRMED (CAD): floor to shoulder axis
     constexpr float SHOULDER_RADIAL_OFFSET_MM  = 15.0f;    // CONFIRMED (CAD): base axis to shoulder axis
     constexpr float UPPER_ARM_LENGTH_MM        = 170.0f;   // CONFIRMED (CAD): shoulder axis to elbow axis
-    constexpr float FOREARM_LENGTH_MM          = 250.0f;   // TODO(mech) PLACEHOLDER. Known: elbow->wrist pivot 130 mm, wrist->grasp offset 64 mm; elbow->grasp distance still TBD
+    constexpr float FOREARM_LENGTH_MM          = 130.0f;   // CONFIRMED (CAD): elbow axis -> wrist pivot (the point the firmware tracks)
+    constexpr bool  ELBOW_ABSOLUTE             = true;     // CONFIRMED: elbow servo sets the forearm angle from horizontal; the gripper stays horizontal
+    constexpr float TOOL_OFFSET_REACH_MM       = 0.0f;     // TODO(mech) wrist pivot -> grasp point, horizontal (|offset| = 64 mm; split into reach/height still unknown)
+    constexpr float TOOL_OFFSET_HEIGHT_MM      = 0.0f;     // TODO(mech) vertical component (up +)
     constexpr bool  PREFER_ELBOW_UP            = true;
 
     // Workspace bounds used by the vertical/horizontal moves and the limit feedback.
@@ -100,18 +108,30 @@ namespace ArmParams
     //   joint travel (minus end margins), so the placeholder window below is 85 deg (joint 20..105 -> servo 5..175).
     //   TODO(mech): choose the real window from CAD (it must cover stow, carry, rotate, the ground pick and the
     //   300 mm platform) and recompute servoZeroDeg = 90 - direction * gearRatio * (minDeg+maxDeg)/2.
-    // BASE: 1:1 direct drive.   ELBOW: crank linkage, modelled as 1:1 for now (TODO: lookup table, nonlinear).
+    // BASE: 1:1 direct drive.
+    // ELBOW: its joint value is now the FOREARM ANGLE FROM HORIZONTAL (+ up), independent of the shoulder (placeholder
+    //   limits -85..85, zero 90 = servo centre when the forearm is horizontal). Crank linkage still modelled as 1:1
+    //   (TODO: lookup table, nonlinear).
     // TODO(verify on the bench): the pulse range 500..2400 us is only the usual 180 deg value - find the real
     //   end pulses with gripper_serial's 'p' command (no horn, no load) before the first power-up of the arm.
     // TODO(mech): joint limits, servoZeroDeg and direction are placeholders (angles not measured yet).
     // ArmControl::init() REFUSES to start (and says why) if any joint limit, zero offset, ratio or pose would map
     // outside the servo's span or pulse range, or if the boot pose is too close to a servo end.
-    constexpr ArmJointParams BASE_JOINT     = { 19, 500, 2400, 0.0f, 180.0f, -90.0f,  90.0f,  90.0f, +1, 60.0f, 1.0f };
-    constexpr ArmJointParams SHOULDER_JOINT = { 21, 500, 2400, 0.0f, 180.0f,  20.0f, 105.0f, -35.0f, +1, 40.0f, 2.0f };
-    constexpr ArmJointParams ELBOW_JOINT    = { 22, 500, 2400, 0.0f, 180.0f,   0.0f, 140.0f,  10.0f, +1, 50.0f, 1.0f };
+    // BENCH PROFILE (build flag -DARM_BENCH_PROFILE, used by the arm_web and arm_serial environments): for the FIRST power-up
+    // with the real servos. Every joint stays within +-30 servo degrees of the servo CENTRE (pulses about 1130..1770 us),
+    // so nothing can reach a servo end stop whatever the real travel is, and stow = carry = rotate = boot (nothing moves after
+    // the first pulse). Build arm_web_full / remove the flag once zeros, directions and real travel are calibrated.
+#ifdef ARM_BENCH_PROFILE
+    constexpr bool BENCH = true;
+#else
+    constexpr bool BENCH = false;
+#endif
+    constexpr ArmJointParams BASE_JOINT     = BENCH ? ArmJointParams{ 19, 500, 2400, 0.0f, 180.0f, -30.0f,  30.0f,  90.0f, +1, 20.0f, 1.0f } : ArmJointParams{ 19, 500, 2400, 0.0f, 180.0f, -90.0f,  90.0f,  90.0f, +1, 60.0f, 1.0f };
+    constexpr ArmJointParams SHOULDER_JOINT = BENCH ? ArmJointParams{ 21, 500, 2400, 0.0f, 180.0f,  47.5f,  77.5f, -35.0f, +1, 15.0f, 2.0f } : ArmJointParams{ 21, 500, 2400, 0.0f, 180.0f,  20.0f, 105.0f, -35.0f, +1, 40.0f, 2.0f };
+    constexpr ArmJointParams ELBOW_JOINT    = BENCH ? ArmJointParams{ 22, 500, 2400, 0.0f, 180.0f, -30.0f,  30.0f,  90.0f, +1, 20.0f, 1.0f } : ArmJointParams{ 22, 500, 2400, 0.0f, 180.0f, -85.0f,  85.0f,  90.0f, +1, 50.0f, 1.0f };
 
     constexpr float     BASE_START_DEG = 0.0f;
-    constexpr ArmAngles STOW_ANGLES    = { 100.0f, 130.0f };   // folded, parked   TODO(mech)
+    constexpr ArmAngles STOW_ANGLES    = BENCH ? ArmAngles{ 62.5f, 0.0f } : ArmAngles{ 100.0f, -30.0f };   // folded, parked   TODO(mech)  (elbow = forearm angle from horizontal, + up)
 
     // ---- SOFT START -------------------------------------------------------------------------
     // Hobby servos have no position feedback, so the firmware cannot know where the arm really is
@@ -121,16 +141,16 @@ namespace ArmParams
     //   * Arm is anywhere else          -> ONE unavoidable jump (|real pose - BOOT_ANGLES|), then gentle.
     // So BOOT_ANGLES must be a pose the arm ALWAYS returns to when switched off: the pose it rests
     // in on its cradle / hard stop with the servos limp. Equal to STOW_ANGLES = no soft move.
-    constexpr ArmAngles BOOT_ANGLES        = { 62.5f, 80.0f };     // PLACEHOLDER = servo CENTRE (servo 90 deg) of shoulder and elbow,
+    constexpr ArmAngles BOOT_ANGLES        = BENCH ? ArmAngles{ 62.5f, 0.0f } : ArmAngles{ 62.5f, 0.0f };     // PLACEHOLDER = servo CENTRE (servo 90 deg) of shoulder and elbow,
                                                                    // the safest first pulse. TODO(mech): replace with the real resting pose.
     constexpr float     BOOT_SERVO_MARGIN_DEG = 10.0f;             // guard: the first pulse must be >= 10 deg from a servo end
     constexpr float     BOOT_SPEED_DEG_S   = 12.0f;                // slow, gentle
     constexpr uint16_t  BOOT_STAGGER_MS    = 400;                  // pause between joints' first pulses
-    constexpr ArmAngles CARRY_ANGLES   = {  60.0f,  90.0f };   // compact, safe to drive   TODO(mech)
+    constexpr ArmAngles CARRY_ANGLES   = BENCH ? ArmAngles{ 62.5f, 0.0f } : ArmAngles{  60.0f, -30.0f };   // compact, safe to drive   TODO(mech)  (elbow = forearm angle from horizontal)
 
     // rotatePos: upper arm vertical, forearm folded back. Compact so the swept circle is small and
     // nothing hangs low. The base is ONLY allowed to rotate while the arm is in this pose.
-    constexpr ArmAngles ROTATE_ANGLES  = {  90.0f, 120.0f };   // TODO(mech) check clearance on the real arm
+    constexpr ArmAngles ROTATE_ANGLES  = BENCH ? ArmAngles{ 62.5f, 0.0f } : ArmAngles{  90.0f, -30.0f };   // TODO(mech) check clearance on the real arm  (elbow = forearm angle from horizontal)
 
     constexpr float CARTESIAN_SPEED_MM_PER_SEC = 50.0f;        // TODO(mech) tip speed for straight-line moves
 
@@ -171,6 +191,9 @@ namespace ArmParams
         c.geometry.minHeightMm            = MIN_HEIGHT_MM;
         c.geometry.preferElbowUp          = PREFER_ELBOW_UP;
         c.geometry.confirmed              = GEOMETRY_CONFIRMED;
+        c.geometry.elbowAbsolute          = ELBOW_ABSOLUTE;
+        c.geometry.toolOffsetReachMm      = TOOL_OFFSET_REACH_MM;
+        c.geometry.toolOffsetHeightMm     = TOOL_OFFSET_HEIGHT_MM;
 
         c.joints[0] = BASE_JOINT;
         c.joints[1] = SHOULDER_JOINT;

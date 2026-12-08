@@ -43,7 +43,11 @@ struct Rig
 
     static ServoConfig mk(const ArmParams::ArmJointParams& j, int ch) { ServoConfig c = makeArmServoConfig(j); c.channel = (int8_t)ch; return c; }
     static ArmParams::ArmConfig make(bool confirmed) { auto c = ArmParams::defaultConfig(); c.geometry.confirmed = confirmed; c.bootStaggerMs = 0;
-        c.joints[1] = ArmParams::ArmJointParams{ 21, 500, 2400, 0.0f, 180.0f, -20.0f, 110.0f, 30.0f, +1, 40.0f, 1.0f };   // legacy tests: 1:1 shoulder
+        c.geometry.elbowAbsolute = false; c.geometry.forearmLengthMm = 250.0f;                     // legacy tests: relative elbow, 250 mm forearm,
+    c.geometry.toolOffsetReachMm = 0.0f; c.geometry.toolOffsetHeightMm = 0.0f;                // no tool offset
+    c.joints[1] = ArmParams::ArmJointParams{ 21, 500, 2400, 0.0f, 180.0f, -20.0f, 110.0f, 30.0f, +1, 40.0f, 1.0f };   // 1:1 shoulder
+    c.joints[2] = ArmParams::ArmJointParams{ 22, 500, 2400, 0.0f, 180.0f,   0.0f, 140.0f, 10.0f, +1, 50.0f, 1.0f };   // elbow = bend 0..140
+    c.stowAngles = { 100.0f, 130.0f }; c.carryAngles = { 60.0f, 90.0f }; c.rotateAngles = { 90.0f, 120.0f };
     c.bootAngles = c.stowAngles;
         return c; }
 

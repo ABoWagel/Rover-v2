@@ -421,18 +421,20 @@ static void test_soft_start()
 
     uint32_t now = 0;
     arm.update(now);
-    CHECK(s.hasPosition() && !e.hasPosition() && !b.hasPosition(), "first update: shoulder only");
-    CHECK(near(s.getAngle(), c.joints[1].servoZeroDeg + c.joints[1].gearRatio * 60.0f, 0.01f), "first shoulder pulse is at the BOOT pose, not stow");
+    CHECK(e.hasPosition() && !s.hasPosition() && !b.hasPosition(), "first update: ELBOW only");
+    CHECK(near(e.getAngle(), c.joints[2].servoZeroDeg + c.joints[2].direction * c.joints[2].gearRatio * c.bootAngles.elbowDeg, 0.01f), "first elbow pulse is at the BOOT pose, not stow");
 
-    float maxStep = 0, last = s.getAngle(); bool elbowStartedLate = false, baseLast = false;
+    float maxStep = 0, last = s.getAngle(); bool elbowStartedLate = false, baseLast = false, overlap = false;
     for (int i = 0; i < 6000 && !arm.bootMoveDone(); ++i)
     {
         now += 10; arm.update(now);
-        if (e.hasPosition() && !elbowStartedLate) { elbowStartedLate = (now >= 400); }
+        if (s.hasPosition() && !elbowStartedLate) { elbowStartedLate = (now >= 400); }
+        if (std::fabs(arm.jointAngle(ArmJoint::SHOULDER) - c.bootAngles.shoulderDeg) > 0.05f && std::fabs(arm.jointAngle(ArmJoint::ELBOW) - c.stowAngles.elbowDeg) > 0.05f) overlap = true;
         if (b.hasPosition() && !baseLast)         { baseLast = (now >= 800 && e.hasPosition()); }
         maxStep = std::max(maxStep, std::fabs(s.getAngle() - last)); last = s.getAngle();
     }
-    CHECK(elbowStartedLate, "elbow started 400 ms after the shoulder");
+    CHECK(elbowStartedLate, "shoulder started 400 ms after the elbow");
+    CHECK(!overlap, "elbow finishes before the shoulder starts (never both moving)");
     CHECK(baseLast, "base started 800 ms after the shoulder");
     CHECK(arm.bootMoveDone(), "boot move finished");
     CHECK(near(arm.jointAngle(ArmJoint::SHOULDER), c.stowAngles.shoulderDeg, 0.01f) &&
@@ -473,7 +475,7 @@ static void test_config_guard()
     // the 120 deg profile from arm_params.hpp is accepted
     ArmConfig ok120 = defaultConfig();
     const float mn[3] = {-55, -10, 10}, mx[3] = {55, 100, 120}, zr[3] = {60, 15, -5};
-    for (int i = 0; i < 3; ++i) { auto& j = ok120.joints[i]; j.servoMaxAngleDeg = 120; j.minPulseUs = 1000; j.maxPulseUs = 2000; j.minDeg = mn[i]; j.maxDeg = mx[i]; j.servoZeroDeg = zr[i]; j.gearRatio = 1.0f; }
+    for (int i = 0; i < 3; ++i) { auto& j = ok120.joints[i]; j.servoMaxAngleDeg = 120; j.minPulseUs = 1000; j.maxPulseUs = 2000; j.minDeg = mn[i]; j.maxDeg = mx[i]; j.servoZeroDeg = zr[i]; j.gearRatio = 1.0f; j.direction = 1; }
     ok120.stowAngles = { 100.0f, 120.0f }; ok120.bootAngles = { 90.0f, 100.0f }; ok120.carryAngles = { 60.0f, 90.0f }; ok120.rotateAngles = { 90.0f, 120.0f };
     CHECK(tryInit(ok120, &err), "120 deg profile is accepted (%s)", err ? err : "");
 
@@ -504,7 +506,7 @@ static void test_gear_ratio_and_boot_zone()
     std::printf("[11] shoulder gear ratio 2:1 and safe boot zone\n");
     ArmConfig c = defaultConfig();
     c.bootStaggerMs = 0;
-    const float R = c.joints[1].gearRatio, Z = c.joints[1].servoZeroDeg;
+    const float R = c.joints[1].gearRatio, Z = c.joints[1].servoZeroDeg, D = (float)c.joints[1].direction;
     CHECK(near(R, 2.0f, 0.001f), "default shoulder ratio is 2");
 
     ServoMotorDriver b(Rig::mk(c.joints[0], 5)), s(Rig::mk(c.joints[1], 6)), e(Rig::mk(c.joints[2], 7));
@@ -516,13 +518,13 @@ static void test_gear_ratio_and_boot_zone()
 
     float worst = 0;
     for (int i = 0; i < 4000 && !arm.bootMoveDone(); ++i)
-    { now += 10; arm.update(now); worst = std::max(worst, std::fabs(s.getAngle() - (Z + R * arm.jointAngle(ArmJoint::SHOULDER)))); }
-    CHECK(arm.bootMoveDone() && near(s.getAngle(), Z + R * c.stowAngles.shoulderDeg, 0.01f), "soft move ends in stow (servo %.1f)", s.getAngle());
+    { now += 10; arm.update(now); worst = std::max(worst, std::fabs(s.getAngle() - (Z + D * R * arm.jointAngle(ArmJoint::SHOULDER)))); }
+    CHECK(arm.bootMoveDone() && near(s.getAngle(), Z + D * R * c.stowAngles.shoulderDeg, 0.01f), "soft move ends in stow (servo %.1f)", s.getAngle());
     CHECK(worst < 0.001f, "servo = zero + 2 x joint at every step");
 
     CHECK(arm.moveShoulderElbowTo(60.0f, 90.0f) == ArmStatus::OK, "move accepted");
     for (int i = 0; i < 4000 && arm.isMoving(); ++i) { now += 10; arm.update(now); }
-    CHECK(near(s.getAngle(), Z + R * 60.0f, 0.01f), "joint 60 -> servo %.1f (1 joint deg = 2 servo deg)", s.getAngle());
+    CHECK(near(s.getAngle(), Z + D * R * 60.0f, 0.01f), "joint 60 -> servo %.1f (1 joint deg = 2 servo deg)", s.getAngle());
 
     // joint speed is a JOINT speed: the shoulder servo moves twice as fast
     arm.moveShoulderElbowTo(c.joints[1].minDeg + 5.0f, 90.0f);
@@ -570,7 +572,7 @@ static void test_absolute_elbow_and_tool_offset()
     CHECK(arm.init(), "init ok");
     uint32_t now = 0; arm.update(now);
     for (int i = 0; i < 6000 && !arm.bootMoveDone(); ++i) { now += 10; arm.update(now); }
-    CHECK(near(e.getAngle(), c.joints[2].servoZeroDeg + c.stowAngles.elbowDeg, 0.01f), "elbow servo = zero + forearm angle (%.1f)", e.getAngle());
+    CHECK(near(e.getAngle(), c.joints[2].servoZeroDeg + c.joints[2].direction * c.stowAngles.elbowDeg, 0.01f), "elbow servo = zero + forearm angle (%.1f)", e.getAngle());
 
     // shoulder alone: the forearm keeps its angle, so the elbow servo must not move
     const float e0 = e.getAngle(), s0 = s.getAngle();

@@ -126,9 +126,25 @@ namespace ArmParams
 #else
     constexpr bool BENCH = false;
 #endif
-    constexpr ArmJointParams BASE_JOINT     = BENCH ? ArmJointParams{ 19, 500, 2400, 0.0f, 180.0f, -30.0f,  30.0f,  90.0f, +1, 20.0f, 1.0f } : ArmJointParams{ 19, 500, 2400, 0.0f, 180.0f, -90.0f,  90.0f,  90.0f, +1, 60.0f, 1.0f };
-    constexpr ArmJointParams SHOULDER_JOINT = BENCH ? ArmJointParams{ 21, 500, 2400, 0.0f, 180.0f,  47.5f,  77.5f, -35.0f, +1, 15.0f, 2.0f } : ArmJointParams{ 21, 500, 2400, 0.0f, 180.0f,  20.0f, 105.0f, -35.0f, +1, 40.0f, 2.0f };
-    constexpr ArmJointParams ELBOW_JOINT    = BENCH ? ArmJointParams{ 22, 500, 2400, 0.0f, 180.0f, -30.0f,  30.0f,  90.0f, +1, 20.0f, 1.0f } : ArmJointParams{ 22, 500, 2400, 0.0f, 180.0f, -85.0f,  85.0f,  90.0f, +1, 50.0f, 1.0f };
+    constexpr ArmJointParams BASE_JOINT_RAW     = BENCH ? ArmJointParams{ 19, 500, 2400, 0.0f, 180.0f, -30.0f,  30.0f,  90.0f, +1, 20.0f, 1.0f } : ArmJointParams{ 19, 500, 2400, 0.0f, 180.0f, -90.0f,  90.0f,  90.0f, +1, 60.0f, 1.0f };
+    constexpr ArmJointParams SHOULDER_JOINT_RAW = BENCH ? ArmJointParams{ 21, 500, 2400, 0.0f, 180.0f,  47.5f,  77.5f, -35.0f, +1, 15.0f, 2.0f } : ArmJointParams{ 21, 500, 2400, 0.0f, 180.0f,  20.0f, 105.0f, -35.0f, +1, 40.0f, 2.0f };
+    constexpr ArmJointParams ELBOW_JOINT_RAW    = BENCH ? ArmJointParams{ 22, 500, 2400, 0.0f, 180.0f, -30.0f,  30.0f,  90.0f, +1, 20.0f, 1.0f } : ArmJointParams{ 22, 500, 2400, 0.0f, 180.0f, -85.0f,  85.0f,  90.0f, +1, 50.0f, 1.0f };
+
+    // ---- REVERSE ALL SERVO DIRECTIONS (one switch) ------------------------------------------
+    // true  : every joint turns the opposite way for the same joint angle. The servo angle is mirrored around the servo
+    //         centre (direction -> -direction, servoZeroDeg -> servoMin + servoMax - servoZeroDeg), so the SAME servo
+    //         window is used and no limit is ever reached; the boot pose (servo centre) does not move.
+    // false : original directions.   For ONE joint only, flip that joint's direction and zero by hand in the *_RAW line.
+    constexpr bool REVERSE_SERVOS = true;
+    constexpr ArmJointParams reverseDirection(ArmJointParams j)
+    {
+        j.direction    = static_cast<decltype(j.direction)>(-j.direction);
+        j.servoZeroDeg = (j.servoMinAngleDeg + j.servoMaxAngleDeg) - j.servoZeroDeg;
+        return j;
+    }
+    constexpr ArmJointParams BASE_JOINT     = REVERSE_SERVOS ? reverseDirection(BASE_JOINT_RAW)     : BASE_JOINT_RAW;
+    constexpr ArmJointParams SHOULDER_JOINT = REVERSE_SERVOS ? reverseDirection(SHOULDER_JOINT_RAW) : SHOULDER_JOINT_RAW;
+    constexpr ArmJointParams ELBOW_JOINT    = REVERSE_SERVOS ? reverseDirection(ELBOW_JOINT_RAW)    : ELBOW_JOINT_RAW;
 
     constexpr float     BASE_START_DEG = 0.0f;
     constexpr ArmAngles STOW_ANGLES    = BENCH ? ArmAngles{ 62.5f, 0.0f } : ArmAngles{ 100.0f, -30.0f };   // folded, parked   TODO(mech)  (elbow = forearm angle from horizontal, + up)
@@ -136,7 +152,7 @@ namespace ArmParams
     // ---- SOFT START -------------------------------------------------------------------------
     // Hobby servos have no position feedback, so the firmware cannot know where the arm really is
     // at power-up. It ASSUMES BOOT_ANGLES, sends the first pulses there (staggered, one joint at a
-    // time: shoulder, elbow, base) and then moves SLOWLY from there to STOW_ANGLES.
+    // time: ELBOW, shoulder, base) and then moves SLOWLY from there to STOW_ANGLES (elbow first, then the shoulder).
     //   * Arm really is at BOOT_ANGLES  -> no jump at all, just a gentle move to stow.
     //   * Arm is anywhere else          -> ONE unavoidable jump (|real pose - BOOT_ANGLES|), then gentle.
     // So BOOT_ANGLES must be a pose the arm ALWAYS returns to when switched off: the pose it rests

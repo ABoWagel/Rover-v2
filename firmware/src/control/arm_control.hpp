@@ -88,8 +88,12 @@ class ArmControl
         // ---- soft start: first pulses are sent one joint at a time, from update() ------------
         bool     started[3]   = {false, false, false};
         bool     bootClockSet = false;
+        // Boot move to stow is SEQUENTIAL: the elbow moves first; the shoulder starts only when the elbow has arrived.
+        bool     bootShoulderPending = false;
+        float    bootShoulderGoal    = 0.0f;
+        float    bootShoulderSpeed   = 0.0f;
         uint32_t bootStartMs  = 0;
-        static constexpr size_t BOOT_ORDER[3] = {1, 2, 0};   // shoulder (holds the load) first, then elbow, then base
+        static constexpr size_t BOOT_ORDER[3] = {2, 1, 0};   // ELBOW first, then shoulder, then base
 
         // ---- safe base rotation ----------------------------------------------------------
         enum class RotationPhase : uint8_t { IDLE, WAIT_ARM, ROTATING };
@@ -212,7 +216,7 @@ class ArmControl
         bool        validateConfig();
         const char* configError() const { return cfgErr[0] ? cfgErr : nullptr; }
         bool  bootPulsesSent()    const { return started[0] && started[1] && started[2]; }   // all first pulses are out
-        bool  bootMoveDone()      const { return bootPulsesSent() && armArrived(); }
+        bool  bootMoveDone()      const { return bootPulsesSent() && !bootShoulderPending && armArrived(); }
         bool  geometryConfirmed() const { return cfg.geometry.confirmed; }
         const ArmParams::ArmConfig& config() const { return cfg; }
 };

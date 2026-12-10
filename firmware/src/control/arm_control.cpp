@@ -192,17 +192,13 @@ bool ArmControl::init()
     for (size_t i = 0; i < 3; ++i) { target[i] = current[i]; speed[i] = maxSpeed(i); started[i] = false; }
     bootClockSet = false;
 
-    // ... and a slow move from there to stow. Both joints arrive together, none faster than bootSpeed.
+    // ... and a slow SEQUENTIAL move from there to stow: the elbow first, the shoulder only after the elbow has arrived.
     const float stow[2] = { clampJoint(1, cfg.stowAngles.shoulderDeg), clampJoint(2, cfg.stowAngles.elbowDeg) };
     const float vBoot   = std::clamp(cfg.bootSpeedDegPerSec, MIN_SPEED, std::min(maxSpeed(1), maxSpeed(2)));
-    float T = 0.0f;
-    for (size_t k = 0; k < 2; ++k) T = std::max(T, std::fabs(stow[k] - current[k + 1]) / vBoot);
-    for (size_t k = 0; k < 2; ++k)
-    {
-        const size_t i = k + 1;
-        target[i] = stow[k];
-        speed[i]  = (T > MOVE_EPS) ? std::clamp(std::fabs(stow[k] - current[i]) / T, MIN_SPEED, maxSpeed(i)) : maxSpeed(i);
-    }
+    target[2] = stow[1];  speed[2] = vBoot;                     // elbow starts moving as soon as its first pulse is out
+    bootShoulderPending = std::fabs(stow[0] - current[1]) > MOVE_EPS;
+    bootShoulderGoal    = stow[0];
+    bootShoulderSpeed   = vBoot;                                // shoulder holds still (target = current) until released in update()
 
     rotation    = RotationPhase::IDLE;
     cart        = CartesianMove{};
@@ -231,6 +227,7 @@ float ArmControl::maxSpeed(size_t i) const
 
 void ArmControl::setTarget(size_t i, float deg, float degPerSec)
 {
+    bootShoulderPending = false;        // any command cancels the rest of the boot move
     target[i] = clampJoint(i, deg);
     speed[i]  = std::clamp(degPerSec, MIN_SPEED, maxSpeed(i));
 }
@@ -289,6 +286,13 @@ void ArmControl::update(uint32_t nowMs)
         if (nowMs - bootStartMs < static_cast<uint32_t>(k) * cfg.bootStaggerMs) break;   // later joints wait too
         servo[i]->setAngle(servoAngleFor(i, current[i]));
         started[i] = true;
+    }
+
+    // Sequential boot move: release the shoulder once the elbow has arrived (and both first pulses are out).
+    if (bootShoulderPending && started[1] && started[2] && !isMoving(ArmJoint::ELBOW))
+    {
+        bootShoulderPending = false;
+        setTarget(1, bootShoulderGoal, bootShoulderSpeed);
     }
 
     // Safe rotation: the base is released ONLY once shoulder+elbow sit in rotatePos.
@@ -646,6 +650,7 @@ ArmStatus ArmControl::startCartesian(float r1, float h1, float speedMmPerSec)
     cart.progress = 0.0f;
     cart.speed    = v;
 
+    bootShoulderPending = false;
     target[1] = end.shoulderDeg;        // so isMoving()/armArrived() are true until the line is finished
     target[2] = end.elbowDeg;
     return ArmStatus::OK;
@@ -738,6 +743,7 @@ ArmStatus ArmControl::moveLinearTo(float reachMm, float heightMm, float speedMmP
 // ====================================================================================
 void ArmControl::stop()
 {
+    bootShoulderPending = false;
     cart.active = false;
     rotation    = RotationPhase::IDLE;
     for (size_t i = 0; i < 3; ++i) target[i] = current[i];

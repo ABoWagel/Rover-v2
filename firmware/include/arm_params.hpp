@@ -100,6 +100,7 @@ namespace ArmParams
     // =================================================================================
     //                                   pin  minUs maxUs sMin  sMax  jMin   jMax  sZero dir speed
     // ---- JOINT SERVOS (all four are 180 deg servos) -----------------------------------------
+    // SERVO ANGLES ARE SIGNED: 0 = servo centre (1450 us), -90..+90 = full travel (500..2400 us), like the gripper.
     // Field order: pin, minPulseUs, maxPulseUs, servoMinDeg, servoMaxDeg, minDeg, maxDeg, servoZeroDeg, direction,
     //              maxSpeedDegPerSec (joint deg/s), gearRatio
     // servo angle = servoZeroDeg + direction * gearRatio * jointAngle
@@ -107,7 +108,7 @@ namespace ArmParams
     // SHOULDER: 2:1 reduction (20T on the servo -> 40T on the joint). The servo's 180 deg become only 90 deg of
     //   joint travel (minus end margins), so the placeholder window below is 85 deg (joint 20..105 -> servo 5..175).
     //   TODO(mech): choose the real window from CAD (it must cover stow, carry, rotate, the ground pick and the
-    //   300 mm platform) and recompute servoZeroDeg = 90 - direction * gearRatio * (minDeg+maxDeg)/2.
+    //   300 mm platform) and recompute servoZeroDeg = - direction * gearRatio * (minDeg+maxDeg)/2   (servo angles are SIGNED: 0 = servo centre).
     // BASE: 1:1 direct drive.
     // ELBOW: its joint value is now the FOREARM ANGLE FROM HORIZONTAL (+ up), independent of the shoulder (placeholder
     //   limits -85..85, zero 90 = servo centre when the forearm is horizontal). Crank linkage still modelled as 1:1
@@ -126,9 +127,9 @@ namespace ArmParams
 #else
     constexpr bool BENCH = false;
 #endif
-    constexpr ArmJointParams BASE_JOINT_RAW     = BENCH ? ArmJointParams{ 19, 500, 2400, 0.0f, 180.0f, -30.0f,  30.0f,  90.0f, +1, 20.0f, 1.0f } : ArmJointParams{ 19, 500, 2400, 0.0f, 180.0f, -90.0f,  90.0f,  90.0f, +1, 60.0f, 1.0f };
-    constexpr ArmJointParams SHOULDER_JOINT_RAW = BENCH ? ArmJointParams{ 21, 500, 2400, 0.0f, 180.0f,  47.5f,  77.5f, -35.0f, +1, 15.0f, 2.0f } : ArmJointParams{ 21, 500, 2400, 0.0f, 180.0f,  20.0f, 105.0f, -35.0f, +1, 40.0f, 2.0f };
-    constexpr ArmJointParams ELBOW_JOINT_RAW    = BENCH ? ArmJointParams{ 22, 500, 2400, 0.0f, 180.0f, -30.0f,  30.0f,  90.0f, +1, 20.0f, 1.0f } : ArmJointParams{ 22, 500, 2400, 0.0f, 180.0f, -85.0f,  85.0f,  90.0f, +1, 50.0f, 1.0f };
+    constexpr ArmJointParams BASE_JOINT_RAW     = BENCH ? ArmJointParams{ 19, 500, 2400, -90.0f, 90.0f, -30.0f,  30.0f,    0.0f, +1, 20.0f, 1.0f } : ArmJointParams{ 19, 500, 2400, -90.0f, 90.0f, -90.0f,  90.0f,    0.0f, +1, 60.0f, 1.0f };
+    constexpr ArmJointParams SHOULDER_JOINT_RAW = BENCH ? ArmJointParams{ 18, 500, 2400, -90.0f, 90.0f,  47.5f,  77.5f, -125.0f, +1, 15.0f, 1.0f } : ArmJointParams{ 18, 500, 2400, -90.0f, 90.0f,  20.0f, 105.0f, -125.0f, +1, 40.0f, 2.0f };
+    constexpr ArmJointParams ELBOW_JOINT_RAW    = BENCH ? ArmJointParams{  4, 500, 2400, -90.0f, 90.0f, -30.0f,  30.0f,    0.0f, +1, 20.0f, 1.0f } : ArmJointParams{  4, 500, 2400, -90.0f, 90.0f, -85.0f,  85.0f,    0.0f, +1, 50.0f, 1.0f };
 
     // ---- REVERSE ALL SERVO DIRECTIONS (one switch) ------------------------------------------
     // true  : every joint turns the opposite way for the same joint angle. The servo angle is mirrored around the servo
@@ -157,7 +158,7 @@ namespace ArmParams
     //   * Arm is anywhere else          -> ONE unavoidable jump (|real pose - BOOT_ANGLES|), then gentle.
     // So BOOT_ANGLES must be a pose the arm ALWAYS returns to when switched off: the pose it rests
     // in on its cradle / hard stop with the servos limp. Equal to STOW_ANGLES = no soft move.
-    constexpr ArmAngles BOOT_ANGLES        = BENCH ? ArmAngles{ 62.5f, 0.0f } : ArmAngles{ 62.5f, 0.0f };     // PLACEHOLDER = servo CENTRE (servo 90 deg) of shoulder and elbow,
+    constexpr ArmAngles BOOT_ANGLES        = BENCH ? ArmAngles{ 62.5f, 0.0f } : ArmAngles{ 62.5f, 0.0f };     // PLACEHOLDER = servo CENTRE (servo 0 deg) of shoulder and elbow,
                                                                    // the safest first pulse. TODO(mech): replace with the real resting pose.
     constexpr float     BOOT_SERVO_MARGIN_DEG = 10.0f;             // guard: the first pulse must be >= 10 deg from a servo end
     constexpr float     BOOT_SPEED_DEG_S   = 12.0f;                // slow, gentle

@@ -469,13 +469,13 @@ static void test_config_guard()
 
     // 120 deg servos with the joint ranges of a 180 deg arm: must be refused, no pulse
     ArmConfig bad = defaultConfig();
-    for (auto& j : bad.joints) { j.servoMaxAngleDeg = 120.0f; j.minPulseUs = 1000; j.maxPulseUs = 2000; }
+    for (auto& j : bad.joints) { j.servoMinAngleDeg = 0.0f; j.servoMaxAngleDeg = 120.0f; j.minPulseUs = 1000; j.maxPulseUs = 2000; }
     CHECK(!tryInit(bad, &err) && err[0], "120 deg servo + 180 deg joint ranges is refused (%s)", err);
 
     // the 120 deg profile from arm_params.hpp is accepted
     ArmConfig ok120 = defaultConfig();
     const float mn[3] = {-55, -10, 10}, mx[3] = {55, 100, 120}, zr[3] = {60, 15, -5};
-    for (int i = 0; i < 3; ++i) { auto& j = ok120.joints[i]; j.servoMaxAngleDeg = 120; j.minPulseUs = 1000; j.maxPulseUs = 2000; j.minDeg = mn[i]; j.maxDeg = mx[i]; j.servoZeroDeg = zr[i]; j.gearRatio = 1.0f; j.direction = 1; }
+    for (int i = 0; i < 3; ++i) { auto& j = ok120.joints[i]; j.servoMinAngleDeg = 0; j.servoMaxAngleDeg = 120; j.minPulseUs = 1000; j.maxPulseUs = 2000; j.minDeg = mn[i]; j.maxDeg = mx[i]; j.servoZeroDeg = zr[i]; j.gearRatio = 1.0f; j.direction = 1; }
     ok120.stowAngles = { 100.0f, 120.0f }; ok120.bootAngles = { 90.0f, 100.0f }; ok120.carryAngles = { 60.0f, 90.0f }; ok120.rotateAngles = { 90.0f, 120.0f };
     CHECK(tryInit(ok120, &err), "120 deg profile is accepted (%s)", err ? err : "");
 
@@ -513,7 +513,7 @@ static void test_gear_ratio_and_boot_zone()
     ArmControl arm(b, s, e, c);
     CHECK(arm.init(), "init ok");
     uint32_t now = 0; arm.update(now);
-    CHECK(near(s.getAngle(), 90.0f, 0.01f) && near(e.getAngle(), 90.0f, 0.01f) && near(b.getAngle(), 90.0f, 0.01f),
+    CHECK(near(s.getAngle(), 0.0f, 0.01f) && near(e.getAngle(), 0.0f, 0.01f) && near(b.getAngle(), 0.0f, 0.01f),
           "first pulses sit at servo CENTRE (%.1f / %.1f / %.1f)", s.getAngle(), e.getAngle(), b.getAngle());
 
     float worst = 0;
@@ -536,7 +536,7 @@ static void test_gear_ratio_and_boot_zone()
     float lo = 1e9f, hi = -1e9f;
     arm.moveShoulderElbowTo(500.0f, 90.0f);
     for (int i = 0; i < 4000; ++i) { now += 10; arm.update(now); lo = std::min(lo, s.getAngle()); hi = std::max(hi, s.getAngle()); }
-    CHECK(lo >= 0.0f && hi <= 180.0f, "servo stays within 0..180 (%.1f..%.1f)", lo, hi);
+    CHECK(lo >= -90.0f && hi <= 90.0f, "servo stays within -90..+90 (%.1f..%.1f)", lo, hi);
 
     // the guard
     auto tryInit = [](const ArmConfig& cc, const char** err)

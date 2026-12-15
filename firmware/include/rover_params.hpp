@@ -24,10 +24,10 @@ namespace RoverParams
     // Gripper calibration (measure the real jaw width at each angle).
     // Starting values come from the CAD (crank -5.97 deg = 48.5 mm, +53.88 deg = 82.5 mm).
     // TODO(calibrate): re-measure on the real gripper with the bench tool ('a <deg>' + caliper).
-constexpr int   GRIPPER_OPEN_ANGLE       = -54;   
+constexpr int   GRIPPER_OPEN_ANGLE       = -90;   
 constexpr float GRIPPER_OPEN_WIDTH_MM    = 79.0f;   // CONFIRMED (CAD), pad to pad
 constexpr int   GRIPPER_CLOSED_ANGLE     = 6;    
-constexpr float GRIPPER_CLOSED_WIDTH_MM  = 48.0f;   // CONFIRMED (CAD), pad to pad
+constexpr float GRIPPER_CLOSED_WIDTH_MM  = 90;   // CONFIRMED (CAD), pad to pad
     constexpr uint16_t GRIPPER_STEP_DELAY_MS = 15;
 
     // Gripper servo pulse range (us). SG90/MG90S ~ 500-2400. Calibrate with the 'p' command of the bench tool.

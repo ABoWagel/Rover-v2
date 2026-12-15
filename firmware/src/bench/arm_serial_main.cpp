@@ -38,7 +38,7 @@ namespace
         Serial.println(F("  j <b|s|e> <deg>   move ONE joint to a JOINT angle (limits + speed ramp; the base first parks the arm in the rotate pose)"));
         Serial.println(F("  se <sh> <el>      move shoulder and elbow together (joint angles)"));
         Serial.println(F("  stow | x          go to stow | stop everything where it is"));
-        Serial.println(F("  v <b|s|e> <deg>   RAW servo angle (0..180, clamped to the joint's servo window), no ramp"));
+        Serial.println(F("  v <b|s|e> <deg>   RAW servo angle, SIGNED (-90..+90, 0 = centre), clamped to the joint's servo window, no ramp"));
         Serial.println(F("  p <b|s|e> <us>    RAW pulse in us (clamped to the pulse range only: can hit an end stop! horn OFF)"));
         Serial.println(F("  off | on          servos limp | resume       (limp arm drops under gravity)"));
         Serial.println(F("  z <b|s|e> <commanded> <measured>   suggests a new servoZeroDeg from a measured joint angle"));

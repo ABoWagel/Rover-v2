@@ -140,7 +140,6 @@ namespace
     {
         line.trim();
         if (line.length() == 0) return;
-
         if      (line == "o")    gripper.open();
         else if (line == "c")    gripper.close();
         else if (line == "t")    gripper.toggle();

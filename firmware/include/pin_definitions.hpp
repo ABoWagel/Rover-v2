@@ -11,13 +11,13 @@ namespace Pins {
     };
 
     // MDD10A uses PWM + DIR; set dirB=255 (unused) for each side.
-    constexpr MotorPins LEFT_SIDE  = {.pwm = 25, .dirA = 26, .dirB = 255, .encA = 36, .encB = 39};
-    constexpr MotorPins RIGHT_SIDE = {.pwm = 27, .dirA = 32, .dirB = 255, .encA = 17, .encB = 16};
+    constexpr MotorPins RIGHT_SIDE  = {.pwm = 27, .dirA = 32, .dirB = 255, .encA = 17, .encB = 16};
+    constexpr MotorPins LEFT_SIDE = {.pwm = 25, .dirA = 26, .dirB = 255, .encA = 36, .encB = 39};
     // Each MDD10A channel drives the front and rear motor on one side together.
     // Set true only after LEFT_SIDE and RIGHT_SIDE are configured.
     constexpr bool CHASSIS_PINS_CONFIGURED = true;
     constexpr bool INVERT_LEFT_SIDE = false;
-    constexpr bool INVERT_RIGHT_SIDE = false;
+    constexpr bool INVERT_RIGHT_SIDE = true;
 
     constexpr uint8_t PIN_GRIPPER_SERVO = 5;
     // IMU (MPU6050) on the ESP32's default I2C pins

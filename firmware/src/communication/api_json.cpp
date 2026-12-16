@@ -60,8 +60,22 @@ namespace
 int buildStatusJson(char* buf, size_t size, const StatusSnapshot& s)
 {
     Out o{buf, size};
-    // Chassis telemetry (battery, IMU heading) does not exist yet: bat is null and hdg is omitted.
-    o.put("{\"mode\":\"%s\",\"bat\":null,\"rotating\":false", s.estop ? "estop" : "manual");
+    o.put("{\"mode\":\"%s\",\"bat\":null,\"rotating\":%s",
+          s.estop ? "estop" : (s.autoMode ? "auto" : "manual"),
+          s.chassis.valid && s.chassis.rotating ? "true" : "false");
+    if (s.blockColor) o.put(",\"color\":\"%s\"", s.blockColor);
+    else              o.put(",\"color\":null");
+    o.put(",\"modal\":%s", s.showColorModal ? "true" : "false");
+    if (s.autoSpot > 0) o.put(",\"spot\":%u", static_cast<unsigned>(s.autoSpot));
+    if (s.autoState)    o.put(",\"autoState\":\"%s\"", s.autoState);
+    if (std::isfinite(s.blockDistanceMm)) { o.put(",\"camDist\":"); o.num(s.blockDistanceMm); }
+    if (std::isfinite(s.ultrasonicMm))    { o.put(",\"us\":");      o.num(s.ultrasonicMm); }
+    if (s.chassis.valid)
+    {
+        o.put(",\"hdg\":");  o.num(s.chassis.headingDeg);
+        o.put(",\"hdgT\":"); o.num(s.chassis.targetHeadingDeg);
+        o.put(",\"duty\":"); o.num(s.chassis.maxDutyPercent);
+    }
     if (s.hasGripper)
     {
         o.put(",\"grip\":{\"w\":");  o.num(s.gripper.widthMm);

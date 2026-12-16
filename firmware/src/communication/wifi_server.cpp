@@ -29,9 +29,10 @@ void WifiServer::registerRoutes()
     server.on("/api/arm/preset",        HTTP_POST, [this]() { handleArmPreset(); });
     server.on("/api/estop",             HTTP_POST, [this]() { handleEstop(true); });
     server.on("/api/estop/reset",       HTTP_POST, [this]() { handleEstop(false); });
-    server.on("/api/chassis/drive",     HTTP_POST, [this]() { handleNotImplemented(); });
-    server.on("/api/chassis/rotate",    HTTP_POST, [this]() { handleNotImplemented(); });
-    server.on("/api/auto/start",        HTTP_POST, [this]() { handleNotImplemented(); });
+    server.on("/api/chassis/drive",     HTTP_POST, [this]() { handleChassisDrive(); });
+    server.on("/api/chassis/rotate",    HTTP_POST, [this]() { handleChassisRotate(); });
+    server.on("/api/chassis/duty",      HTTP_POST, [this]() { handleChassisDuty(); });
+    server.on("/api/auto/start",        HTTP_POST, [this]() { handleAutoStart(); });
     server.onNotFound([this]() { sendError(404, "NOT_FOUND"); });
 }
 
@@ -94,6 +95,8 @@ void WifiServer::handleStatus()
 {
     StatusSnapshot s;
     s.estop = estop;
+    if (chassisStatus) s.chassis = chassisStatus();
+    if (autoStatus)    autoStatus(s);
     if (gripperStatus) { s.hasGripper = true; s.gripper = gripperStatus(); }
     if (armStatus)
     {
@@ -102,7 +105,7 @@ void WifiServer::handleStatus()
         s.hasArm = s.arm.valid;
     }
 
-    char buf[640];
+    char buf[896];
     if (buildStatusJson(buf, sizeof(buf), s) < 0) { sendError(500, "STATUS_TOO_LARGE"); return; }
     server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json", buf);
@@ -188,10 +191,52 @@ void WifiServer::handleArmPreset()
     sendResult(armPreset((int)i));
 }
 
+void WifiServer::handleChassisDrive()
+{
+    if (!chassisDrive) { sendError(503, "CHASSIS_NOT_AVAILABLE"); return; }
+    if (!motionAllowed()) return;
+
+    float linearMps = 0, angularRadPerSec = 0;
+    if (!requiredFloat("v", linearMps) || !requiredFloat("w", angularRadPerSec)) return;
+    sendResult(chassisDrive(linearMps, angularRadPerSec));
+}
+
+void WifiServer::handleChassisRotate()
+{
+    if (!chassisRotate) { sendError(503, "CHASSIS_NOT_AVAILABLE"); return; }
+    if (!motionAllowed()) return;
+
+    float headingDeg = 0, maxRateDegPerSec = 0;
+    if (!requiredFloat("deg", headingDeg) || !requiredFloat("rate", maxRateDegPerSec)) return;
+    sendResult(chassisRotate(headingDeg, maxRateDegPerSec));
+}
+
+void WifiServer::handleChassisDuty()
+{
+    if (!chassisDuty) { sendError(503, "CHASSIS_NOT_AVAILABLE"); return; }
+
+    float maxDuty = 0;
+    if (!requiredFloat("max", maxDuty)) return;
+    if (maxDuty < 0.0f || maxDuty > 100.0f)
+    {
+        ApiResult r; r.http = 400; r.error = "INVALID_ARGUMENT"; r.hasAllowed = true; r.allowedMin = 0.0f; r.allowedMax = 100.0f;
+        sendResult(r);
+        return;
+    }
+    sendResult(chassisDuty(maxDuty));
+}
+
 // ---------------------------------------------------------------------------------------------
 //  Software stop latch. While latched every motion command is refused (409). Reset does NOT resume
 //  anything: the arm stays where it stopped until a new command arrives.
 // ---------------------------------------------------------------------------------------------
+void WifiServer::handleAutoStart()
+{
+    if (!autoStart) { sendError(501, "CHASSIS_NOT_IMPLEMENTED"); return; }
+    if (!motionAllowed()) return;
+    sendResult(autoStart());
+}
+
 void WifiServer::handleEstop(bool latch)
 {
     estop = latch;

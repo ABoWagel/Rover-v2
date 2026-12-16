@@ -1,25 +1,44 @@
-// ARM + GRIPPER WEB BENCH.   Build/upload:  pio run -e arm_web -t upload
-// The ESP32 creates a Wi-Fi network; join it and open http://192.168.4.1 for the rover controller page.
-// Only the arm and the gripper are wired here. The chassis endpoints answer 501 until it exists.
-//
-// BEFORE POWERING UP: park the arm in its STOW pose by hand. Servos have no position feedback, so the
-// firmware assumes the arm is in stow at boot and the first command starts from there.
+// UNIFIED ROVER WEB BENCH.   Environments in platformio.ini:
+//   rover_web_full         : arm + gripper + chassis + sensors + Stage 2 autonomous (full range)
+//   rover_web_arm_gripper  : arm + gripper ONLY (no DC motor / chassis signals)
+//   rover_web_chassis      : chassis + DC motors + sensors ONLY (no arm / gripper signals)
+//   rover_web              : combined with ARM_BENCH_PROFILE (+-30 deg safe arm window)
+#if !defined(ROVER_WEB_WITH_ARM) && !defined(ROVER_WEB_WITH_CHASSIS)
+#define ROVER_WEB_WITH_ARM
+#endif
+
 #include <Arduino.h>
 #include <WiFi.h>
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include "pin_definitions.hpp"
 #include "rover_params.hpp"
-#include "arm_params.hpp"
 #include "wifi_secrets.hpp"
+#include "communication/wifi_server.hpp"
+#include "bench_common.hpp"
+#ifdef ROVER_WEB_WITH_ARM
+#include "arm_params.hpp"
 #include "drivers/servo_motor/servo_motor_driver.hpp"
 #include "control/arm_control.hpp"
 #include "control/arm_api.hpp"
 #include "control/gripper_control.hpp"
-#include "communication/wifi_server.hpp"
-#include "bench_common.hpp"
+#endif
+#ifdef ROVER_WEB_WITH_CHASSIS
+#include "drivers/dc_motor/dc_motor_driver.hpp"
+#include "drivers/imu/imu_driver.hpp"
+#include "drivers/ultrasonic/ultrasonic_driver.hpp"
+#include "drivers/camera/camera_uart_driver.hpp"
+#include "control/motor_control.hpp"
+#include "control/chassis_control.hpp"
+#endif
+#if defined(ROVER_WEB_WITH_ARM) && defined(ROVER_WEB_WITH_CHASSIS)
+#include "modes/autonomous_mode.hpp"
+#endif
 
 namespace
 {
+#ifdef ROVER_WEB_WITH_ARM
     // ---- arm ----
     const ArmParams::ArmConfig armCfg = ArmParams::defaultConfig();
     ServoMotorDriver baseServo    (makeArmServoConfig(armCfg.joints[0]));
@@ -46,18 +65,276 @@ namespace
 
     constexpr float MIN_WIDTH_MM = std::min(RoverParams::GRIPPER_OPEN_WIDTH_MM, RoverParams::GRIPPER_CLOSED_WIDTH_MM);
     constexpr float MAX_WIDTH_MM = std::max(RoverParams::GRIPPER_OPEN_WIDTH_MM, RoverParams::GRIPPER_CLOSED_WIDTH_MM);
+#endif
 
     WifiServer web;
     bool       webReady = false;
+
+#ifdef ROVER_WEB_WITH_ARM
+    uint32_t   lastArmPrintMs = 0;
+
+    void logArmTelemetry(uint32_t now)
+    {
+        const uint32_t periodMs = (arm.isMoving() || gripper.isMoving()) ? 400 : 2500;
+        if (now - lastArmPrintMs < periodMs) return;
+        lastArmPrintMs = now;
+        Serial.printf("[ARM] joint(b=%.1f, s=%.1f, e=%.1f) | servo(b=%.1f, s=%.1f, e=%.1f, g=%.1f) | us(%u,%u,%u,%u) | reach=%.1f height=%.1f\n",
+                      arm.jointAngle(ArmJoint::BASE), arm.jointAngle(ArmJoint::SHOULDER), arm.jointAngle(ArmJoint::ELBOW),
+                      baseServo.getAngle(), shoulderServo.getAngle(), elbowServo.getAngle(), gripperServo.getAngle(),
+                      (unsigned)baseServo.getPulseUs(), (unsigned)shoulderServo.getPulseUs(),
+                      (unsigned)elbowServo.getPulseUs(), (unsigned)gripperServo.getPulseUs(),
+                      arm.reachMm(), arm.heightMm());
+    }
+#endif
+
+#ifdef ROVER_WEB_WITH_CHASSIS
+    constexpr float PI_F = 3.14159265358979323846f;
+    constexpr float kDegToRad = PI_F / 180.0f;
+    constexpr float kRadToDeg = 180.0f / PI_F;
+
+    MotorDriver leftDriver(Pins::LEFT_SIDE.pwm, Pins::LEFT_SIDE.dirA, Pins::LEFT_SIDE.dirB,
+                           Pins::LEFT_SIDE.encA, Pins::LEFT_SIDE.encB);
+    MotorDriver rightDriver(Pins::RIGHT_SIDE.pwm, Pins::RIGHT_SIDE.dirA, Pins::RIGHT_SIDE.dirB,
+                            Pins::RIGHT_SIDE.encA, Pins::RIGHT_SIDE.encB);
+    MotorController leftWheel(leftDriver, RoverParams::ENCODER_TICKS_PER_WHEEL_REV, RoverParams::WHEEL_RADIUS_M);
+    MotorController rightWheel(rightDriver, RoverParams::ENCODER_TICKS_PER_WHEEL_REV, RoverParams::WHEEL_RADIUS_M);
+    Chassis chassis(leftWheel, rightWheel, RoverParams::WHEEL_RADIUS_M,
+                    RoverParams::TRACK_WIDTH_M, RoverParams::MAX_WHEEL_RAD_PER_SEC);
+    ImuDriver        imu;
+    UltrasonicDriver ultrasonic(Pins::PIN_US_TRIG, Pins::PIN_US_ECHO);
+    CameraUartDriver cameraUart(Serial2, Pins::PIN_CAM_UART_RX, Pins::CAM_UART_BAUD, RoverParams::VISION_DIST_SCALE_MM);
+#ifdef ROVER_WEB_WITH_ARM
+    AutonomousMode   autoMode(chassis, arm, gripper);
+    AutoState        lastLoggedAutoState = AutoState::IDLE;
+#endif
+
+    bool     imuReady = false;
+    bool     chassisReady = false;
+    bool     headingActive = false;
+    float    targetHeadingRad = 0.0f;
+    float    targetHeadingDeg = 0.0f;
+    float    headingMaxRateRadPerSec = 0.0f;
+    uint32_t lastChassisUpdateMs = 0;
+
+    inline bool isAutoActive()
+    {
+#ifdef ROVER_WEB_WITH_ARM
+        return autoMode.isActive();
+#else
+        return false;
+#endif
+    }
+
+    bool validMotorPinMap(const Pins::MotorPins& p)
+    {
+        if (p.pwm >= 34 || p.dirA >= 34 || p.encA >= 40 || p.encB >= 40 ||
+            p.pwm == p.dirA || p.pwm == p.encA || p.pwm == p.encB ||
+            p.dirA == p.encA || p.dirA == p.encB || p.encA == p.encB)
+            return false;
+        if (p.dirB != 255 &&
+            (p.dirB >= 34 || p.dirB == p.pwm || p.dirB == p.dirA ||
+             p.dirB == p.encA || p.dirB == p.encB))
+            return false;
+        return true;
+    }
+
+    bool sidePinMapsDistinct()
+    {
+        const uint8_t left[] = {Pins::LEFT_SIDE.pwm, Pins::LEFT_SIDE.dirA, Pins::LEFT_SIDE.dirB,
+                                Pins::LEFT_SIDE.encA, Pins::LEFT_SIDE.encB};
+        const uint8_t right[] = {Pins::RIGHT_SIDE.pwm, Pins::RIGHT_SIDE.dirA, Pins::RIGHT_SIDE.dirB,
+                                 Pins::RIGHT_SIDE.encA, Pins::RIGHT_SIDE.encB};
+        for (uint8_t l : left)
+            for (uint8_t r : right)
+                if (l != 255 && l == r) return false;
+        return true;
+    }
+
+    bool chassisConfigValid()
+    {
+        return Pins::CHASSIS_PINS_CONFIGURED &&
+               validMotorPinMap(Pins::LEFT_SIDE) && validMotorPinMap(Pins::RIGHT_SIDE) &&
+               sidePinMapsDistinct() &&
+               std::isfinite(RoverParams::ENCODER_TICKS_PER_WHEEL_REV) &&
+               RoverParams::ENCODER_TICKS_PER_WHEEL_REV > 0.0f &&
+               std::isfinite(RoverParams::WHEEL_RADIUS_M) && RoverParams::WHEEL_RADIUS_M > 0.0f &&
+               std::isfinite(RoverParams::TRACK_WIDTH_M) && RoverParams::TRACK_WIDTH_M > 0.0f &&
+               std::isfinite(RoverParams::MAX_WHEEL_RAD_PER_SEC) &&
+               RoverParams::MAX_WHEEL_RAD_PER_SEC > 0.0f &&
+               std::isfinite(RoverParams::DEFAULT_KP) && RoverParams::DEFAULT_KP > 0.0f &&
+               std::isfinite(RoverParams::DEFAULT_KI) && RoverParams::DEFAULT_KI >= 0.0f &&
+               std::isfinite(RoverParams::DEFAULT_KD) && RoverParams::DEFAULT_KD >= 0.0f &&
+               std::isfinite(RoverParams::MAX_INTEGRAL) && RoverParams::MAX_INTEGRAL >= 0.0f &&
+               std::isfinite(RoverParams::CHASSIS_HEADING_KP) && RoverParams::CHASSIS_HEADING_KP > 0.0f &&
+               std::isfinite(RoverParams::CHASSIS_HEADING_TOLERANCE_DEG) &&
+               RoverParams::CHASSIS_HEADING_TOLERANCE_DEG > 0.0f &&
+               RoverParams::CHASSIS_HEADING_TOLERANCE_DEG < 90.0f;
+    }
+
+    float wrapRadians(float angle)
+    {
+        return std::atan2(std::sin(angle), std::cos(angle));
+    }
+
+    float wrapDegrees(float angle)
+    {
+        angle = std::fmod(angle, 360.0f);
+        return angle < 0.0f ? angle + 360.0f : angle;
+    }
+
+    ChassisTelemetry chassisTelemetry()
+    {
+        if (!chassisReady) return {};
+        const float yawRad = imuReady ? (imu.data().yawDeg * kDegToRad) : chassis.getHeading();
+        const float headingDeg = wrapDegrees(-yawRad * kRadToDeg);
+        return {true, headingDeg, headingActive ? targetHeadingDeg : headingDeg, headingActive, chassis.getMaxDutyCycle()};
+    }
+
+    ApiResult chassisSetDuty(float maxDutyPercent)
+    {
+        if (!chassisReady) return ApiResult{503, "CHASSIS_NOT_AVAILABLE"};
+        if (!std::isfinite(maxDutyPercent) || maxDutyPercent < 0.0f || maxDutyPercent > 100.0f)
+            return ApiResult{400, "INVALID_ARGUMENT", true, 0.0f, 100.0f};
+        chassis.setMaxDutyCycle(maxDutyPercent);
+        return ApiResult{};
+    }
+
+    ApiResult chassisDrive(float linearMps, float angularRadPerSec)
+    {
+        if (!chassisReady) return ApiResult{503, "CHASSIS_NOT_AVAILABLE"};
+        if (isAutoActive()) return ApiResult{409, "AUTO_ACTIVE"};
+        if (!std::isfinite(linearMps) || !std::isfinite(angularRadPerSec))
+            return ApiResult{400, "INVALID_VELOCITY"};
+
+        const float maxLinear = RoverParams::MAX_WHEEL_RAD_PER_SEC * RoverParams::WHEEL_RADIUS_M;
+        const float maxAngular = 2.0f * maxLinear / RoverParams::TRACK_WIDTH_M;
+        headingActive = false;
+        chassis.setVelocity(std::clamp(linearMps, -maxLinear, maxLinear),
+                            std::clamp(angularRadPerSec, -maxAngular, maxAngular));
+        return ApiResult{};
+    }
+
+    ApiResult chassisRotate(float headingDeg, float maxRateDegPerSec)
+    {
+        if (!chassisReady) return ApiResult{503, "CHASSIS_NOT_AVAILABLE"};
+        if (isAutoActive()) return ApiResult{409, "AUTO_ACTIVE"};
+        if (!std::isfinite(maxRateDegPerSec) || maxRateDegPerSec <= 0.0f)
+            return ApiResult{400, "INVALID_ROTATION_RATE"};
+
+        const float physicalMaxRate = 2.0f * RoverParams::MAX_WHEEL_RAD_PER_SEC *
+                                      RoverParams::WHEEL_RADIUS_M / RoverParams::TRACK_WIDTH_M;
+        headingMaxRateRadPerSec = std::min(maxRateDegPerSec * kDegToRad, physicalMaxRate);
+        if (!std::isfinite(headingMaxRateRadPerSec) || headingMaxRateRadPerSec <= 0.0f)
+            return ApiResult{400, "INVALID_ROTATION_RATE"};
+
+        targetHeadingDeg = wrapDegrees(headingDeg);
+        targetHeadingRad = -targetHeadingDeg * kDegToRad;
+        headingActive = true;
+        chassis.setVelocity(0.0f, 0.0f);
+        return ApiResult{};
+    }
+
+#ifdef ROVER_WEB_WITH_ARM
+    AutonomousSensors readSensors(uint32_t now)
+    {
+        AutonomousSensors s;
+        s.imuValid         = imuReady && imu.status().healthy;
+        s.yawContinuousDeg = imu.data().yawContinuousDeg;
+
+        const bool freshCam = cameraUart.isFresh(now);
+        const VisionReading& vr = cameraUart.latest();
+        s.camValid      = freshCam && vr.detected;
+        s.camColor      = static_cast<VisionColor>(vr.color);
+        s.camOffsetX    = vr.offsetX;
+        s.camDistanceMm = vr.distanceMm;
+
+        s.usValid      = ultrasonic.hasReading(now);
+        s.usDistanceMm = ultrasonic.distanceMm();
+        return s;
+    }
+
+    ApiResult startAutonomous()
+    {
+        if (!chassisReady) return ApiResult{503, "CHASSIS_NOT_AVAILABLE"};
+        if (!arm.isInitialized() || !arm.geometryConfirmed())
+            return ApiResult{409, "GEOMETRY_NOT_CONFIGURED"};
+        if (autoMode.isActive()) return ApiResult{409, "AUTO_ACTIVE"};
+        headingActive = false;
+        const AutonomousSensors s = readSensors(millis());
+        if (!autoMode.start(millis(), s))
+            return ApiResult{409, "AUTO_START_FAILED"};
+        lastLoggedAutoState = AutoState::IDLE;
+        Serial.println(F("[AUTO] Stage 2 started"));
+        return ApiResult{};
+    }
+#endif
+
+    void updateChassis(uint32_t now)
+    {
+        if (imuReady) imu.update();
+        ultrasonic.update(now);
+        cameraUart.update(now);
+
+        if (!chassisReady || now - lastChassisUpdateMs < 10) return;
+        const float dt = static_cast<float>(now - lastChassisUpdateMs) / 1000.0f;
+        lastChassisUpdateMs = now;
+
+        if (web.estopLatched())
+        {
+            headingActive = false;
+#ifdef ROVER_WEB_WITH_ARM
+            if (autoMode.isActive()) autoMode.stop();
+#endif
+            chassis.stop();
+        }
+#ifdef ROVER_WEB_WITH_ARM
+        else if (autoMode.isActive())
+        {
+            const AutonomousSensors s = readSensors(now);
+            autoMode.update(now, s);
+            if (autoMode.currentState() != lastLoggedAutoState)
+            {
+                lastLoggedAutoState = autoMode.currentState();
+                Serial.printf("[AUTO] state=%s spot=%u color=%s camDist=%.0fmm pickReach=%.0fmm us=%.0fmm\n",
+                              autoMode.stateName(),
+                              static_cast<unsigned>(autoMode.currentSpot()),
+                              autoMode.detectedColorName() ? autoMode.detectedColorName() : "NONE",
+                              autoMode.measuredBlockDistMm(),
+                              autoMode.computedPickReachMm(),
+                              s.usValid ? s.usDistanceMm : -1.0f);
+            }
+        }
+#endif
+        else if (headingActive)
+        {
+            const float currentYawRad = imuReady ? (imu.data().yawDeg * kDegToRad) : chassis.getHeading();
+            const float error = wrapRadians(targetHeadingRad - currentYawRad);
+            const float tolerance = RoverParams::CHASSIS_HEADING_TOLERANCE_DEG * kDegToRad;
+            if (std::fabs(error) <= tolerance)
+            {
+                headingActive = false;
+                chassis.setVelocity(0.0f, 0.0f);
+            }
+            else
+            {
+                const float angular = std::clamp(RoverParams::CHASSIS_HEADING_KP * error,
+                                                 -headingMaxRateRadPerSec, headingMaxRateRadPerSec);
+                chassis.setVelocity(0.0f, angular);
+            }
+        }
+        chassis.update(dt);
+    }
+#endif
 }
 
 void setup()
 {
     Serial.begin(115200);
     delay(500);
-    Serial.println(F("\nArm + gripper web bench"));
+    Serial.println(F("\nRover web controller"));
     Serial.printf("Reset reason : %s\n", Bench::resetReasonName());
 
+#ifdef ROVER_WEB_WITH_ARM
     // Staggered start: initialising all four servos in the same instant is the classic brown-out.
     if (!arm.init())
     {
@@ -71,8 +348,6 @@ void setup()
 #else
     Serial.println(F("PROFILE      : FULL (calibrated limits) - only use after the bench calibration"));
 #endif
-    // SOFT START: init() sent no pulse. The first pulses go out one joint at a time (shoulder, elbow, base,
-    // ArmParams::BOOT_STAGGER_MS apart) at the ASSUMED boot pose; the slow move to stow then runs in loop().
     Serial.printf("Soft start   : assuming boot pose sh %.0f / el %.0f deg, then moving to stow at %.0f deg/s\n",
                   armCfg.bootAngles.shoulderDeg, armCfg.bootAngles.elbowDeg, armCfg.bootSpeedDegPerSec);
     while (!arm.bootPulsesSent()) { arm.update(millis()); delay(5); }
@@ -87,7 +362,83 @@ void setup()
     if (!arm.geometryConfirmed())
         Serial.println(F("Arm geometry : NOT CONFIRMED. Angle moves and base rotation work; presets, X/Z moves and limits\n"
                          "               answer 409 GEOMETRY_NOT_CONFIGURED until ArmParams::GEOMETRY_CONFIRMED is true."));
+#else
+    Serial.println(F("Arm/gripper  : DISABLED in this build (no servo signals generated)"));
+#endif
 
+#ifdef ROVER_WEB_WITH_CHASSIS
+    imuReady = imu.init();
+    if (imuReady) Serial.println(F("IMU          : MPU6050 ready (yaw tracking enabled)"));
+    else          Serial.printf("IMU          : %s (using wheel odometry fallback)\n", imu.lastError());
+
+    ultrasonic.init();
+    cameraUart.init();
+    Serial.printf("Sensors      : HC-SR04 (TRIG=%u, ECHO=%u) | CAM UART RX=%u @ %lu\n",
+                  Pins::PIN_US_TRIG, Pins::PIN_US_ECHO, Pins::PIN_CAM_UART_RX,
+                  static_cast<unsigned long>(Pins::CAM_UART_BAUD));
+
+    if (chassisConfigValid())
+    {
+        leftDriver.init();
+        rightDriver.init();
+        leftWheel.setPIDGains(RoverParams::DEFAULT_KP, RoverParams::DEFAULT_KI,
+                              RoverParams::DEFAULT_KD, RoverParams::MAX_INTEGRAL);
+        rightWheel.setPIDGains(RoverParams::DEFAULT_KP, RoverParams::DEFAULT_KI,
+                               RoverParams::DEFAULT_KD, RoverParams::MAX_INTEGRAL);
+        chassis.setInversion(Pins::INVERT_LEFT_SIDE, Pins::INVERT_RIGHT_SIDE);
+        chassis.resetOdometry();
+        chassisReady = true;
+        lastChassisUpdateMs = millis();
+        Serial.println(F("Chassis      : configured; differential drive enabled"));
+    }
+    else
+    {
+        Serial.println(F("Chassis      : disabled; configure side pins, encoder ticks, wheel speed and PID gains in the headers"));
+    }
+#else
+    Serial.println(F("Chassis      : DISABLED in this build (no DC motor signals generated)"));
+#endif
+
+#if defined(ROVER_WEB_WITH_ARM) && defined(ROVER_WEB_WITH_CHASSIS)
+    web.onGripperSet([](float mm) { if (!autoMode.isActive()) gripper.moveToWidth(mm); });
+    web.onGripperStatus([]() -> GripperStatus {
+        return { gripper.width(), gripper.targetWidth(), MIN_WIDTH_MM, MAX_WIDTH_MM, gripper.angle(), gripper.isMoving() };
+    });
+    web.onArmJoint     ([](bool hs, float sh, bool he, float el) { return autoMode.isActive() ? ApiResult{409, "AUTO_ACTIVE"} : ArmApi::joint(arm, hs, sh, he, el); });
+    web.onArmBase      ([](float deg) { return autoMode.isActive() ? ApiResult{409, "AUTO_ACTIVE"} : ArmApi::base(arm, deg); });
+    web.onArmHorizontal([](float x)   { return autoMode.isActive() ? ApiResult{409, "AUTO_ACTIVE"} : ArmApi::horizontal(arm, x); });
+    web.onArmVertical  ([](float z)   { return autoMode.isActive() ? ApiResult{409, "AUTO_ACTIVE"} : ArmApi::vertical(arm, z); });
+    web.onArmPreset    ([](int i)     { return autoMode.isActive() ? ApiResult{409, "AUTO_ACTIVE"} : ArmApi::preset(arm, i); });
+    web.onArmStatus    ([](bool lim)  { return ArmApi::telemetry(arm, lim); });
+    web.onChassisDrive ([](float v, float w) { return chassisDrive(v, w); });
+    web.onChassisRotate([](float deg, float rate) { return chassisRotate(deg, rate); });
+    web.onChassisDuty  ([](float maxDuty) { return chassisSetDuty(maxDuty); });
+    web.onChassisStatus([]() { return chassisTelemetry(); });
+    web.onAutoStart    ([]() { return startAutonomous(); });
+    web.onAutoStatus   ([](StatusSnapshot& s) {
+        const uint32_t now = millis();
+        const bool camFresh = cameraUart.isFresh(now);
+        const VisionReading& vr = cameraUart.latest();
+        s.autoMode       = autoMode.isActive();
+        s.autoState      = autoMode.stateName();
+        s.autoSpot       = autoMode.currentSpot();
+        s.blockColor     = autoMode.isActive() ? autoMode.detectedColorName()
+                                               : (camFresh && vr.detected ? visionColorName(vr.color) : nullptr);
+        s.showColorModal = autoMode.shouldShowColorModal();
+        s.blockDistanceMm = autoMode.isActive() && autoMode.measuredBlockDistMm() > 0.0f
+                              ? autoMode.measuredBlockDistMm()
+                              : (camFresh && vr.detected ? vr.distanceMm : NAN);
+        s.ultrasonicMm   = ultrasonic.hasReading(now) ? ultrasonic.distanceMm() : NAN;
+    });
+    web.onEstop([](bool latched) {
+        if (!latched) return;
+        if (autoMode.isActive()) autoMode.stop();
+        arm.stop();
+        gripper.moveToAngle(gripper.angle());
+        headingActive = false;
+        if (chassisReady) chassis.stop();
+    });
+#elif defined(ROVER_WEB_WITH_ARM)
     web.onGripperSet([](float mm) { gripper.moveToWidth(mm); });
     web.onGripperStatus([]() -> GripperStatus {
         return { gripper.width(), gripper.targetWidth(), MIN_WIDTH_MM, MAX_WIDTH_MM, gripper.angle(), gripper.isMoving() };
@@ -99,10 +450,29 @@ void setup()
     web.onArmPreset    ([](int i)     { return ArmApi::preset(arm, i); });
     web.onArmStatus    ([](bool lim)  { return ArmApi::telemetry(arm, lim); });
     web.onEstop([](bool latched) {
-        if (!latched) return;            // reset never resumes anything
-        arm.stop();                      // hold position (cutting power would drop the arm)
+        if (!latched) return;
+        arm.stop();
         gripper.moveToAngle(gripper.angle());
     });
+#elif defined(ROVER_WEB_WITH_CHASSIS)
+    web.onChassisDrive ([](float v, float w) { return chassisDrive(v, w); });
+    web.onChassisRotate([](float deg, float rate) { return chassisRotate(deg, rate); });
+    web.onChassisDuty  ([](float maxDuty) { return chassisSetDuty(maxDuty); });
+    web.onChassisStatus([]() { return chassisTelemetry(); });
+    web.onAutoStatus   ([](StatusSnapshot& s) {
+        const uint32_t now = millis();
+        const bool camFresh = cameraUart.isFresh(now);
+        const VisionReading& vr = cameraUart.latest();
+        s.blockColor      = (camFresh && vr.detected) ? visionColorName(vr.color) : nullptr;
+        s.blockDistanceMm = (camFresh && vr.detected) ? vr.distanceMm : NAN;
+        s.ultrasonicMm    = ultrasonic.hasReading(now) ? ultrasonic.distanceMm() : NAN;
+    });
+    web.onEstop([](bool latched) {
+        if (!latched) return;
+        headingActive = false;
+        if (chassisReady) chassis.stop();
+    });
+#endif
 
     if (!web.beginAccessPoint(WIFI_AP_SSID, WIFI_AP_PASSWORD))
     {
@@ -117,6 +487,12 @@ void loop()
 {
     if (webReady) web.handleClient();
     const uint32_t now = millis();
+#ifdef ROVER_WEB_WITH_ARM
     arm.update(now);          // never use delay() here: it would freeze both the web server and the servo stepping
     gripper.update(now);
+    logArmTelemetry(now);
+#endif
+#ifdef ROVER_WEB_WITH_CHASSIS
+    updateChassis(now);
+#endif
 }

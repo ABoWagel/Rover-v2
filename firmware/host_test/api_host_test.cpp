@@ -40,6 +40,8 @@ struct Rig
     WifiServer       web;
     uint32_t         now = 0;
     float            gripW = 60, gripT = 60;
+    float            chassisV = 0, chassisW = 0, chassisHeading = 0, chassisTarget = 0, chassisDuty = 100.0f;
+    bool             chassisRotating = false;
 
     static ServoConfig mk(const ArmParams::ArmJointParams& j, int ch) { ServoConfig c = makeArmServoConfig(j); c.channel = (int8_t)ch; return c; }
     static ArmParams::ArmConfig make(bool confirmed) { auto c = ArmParams::defaultConfig(); c.geometry.confirmed = confirmed; c.bootStaggerMs = 0;
@@ -64,7 +66,11 @@ struct Rig
         web.onArmVertical  ([this](float z) { return ArmApi::vertical(arm, z); });
         web.onArmPreset    ([this](int i)   { return ArmApi::preset(arm, i); });
         web.onArmStatus    ([this](bool l)  { return ArmApi::telemetry(arm, l); });
-        web.onEstop        ([this](bool latched) { if (latched) { arm.stop(); gripT = gripW; } });
+        web.onChassisDrive ([this](float v, float w) { chassisV = v; chassisW = w; return ApiResult{}; });
+        web.onChassisRotate([this](float deg, float) { chassisTarget = deg; chassisRotating = true; return ApiResult{}; });
+        web.onChassisDuty  ([this](float d) { chassisDuty = d; return ApiResult{}; });
+        web.onChassisStatus([this]() -> ChassisTelemetry { return {true, chassisHeading, chassisTarget, chassisRotating, chassisDuty}; });
+        web.onEstop        ([this](bool latched) { if (latched) { arm.stop(); gripT = gripW; chassisV = chassisW = 0; chassisRotating = false; } });
         web.registerRoutes();
     }
     std::string get (const std::string& u, Args a = {}) { web.server.request(HTTP_GET,  u, a); last = web.server.code; return web.server.body; }
@@ -100,14 +106,65 @@ static void test_page_status_basics()
     std::string html = r.get("/");
     CHECK(r.last == 200 && has(html, "Rover Control") && has(html, "/api/arm/base"), "page served");
     std::string st = r.get("/api/status"); dump("status", st);
-    CHECK(r.last == 200 && has(st, "\"mode\":\"manual\"") && has(st, "\"grip\":{") && has(st, "\"arm\":{") && !has(st, "\"lim\""), "status has mode, gripper, arm, no limits by default");
+    CHECK(r.last == 200 && has(st, "\"mode\":\"manual\"") && has(st, "\"grip\":{") && has(st, "\"arm\":{") && has(st, "\"hdg\":0.00") && !has(st, "\"lim\""), "status has mode, chassis, gripper, arm, no limits by default");
     CHECK(std::fabs(numAfter(st, "\"sh\":") - 100) < 0.01f && std::fabs(numAfter(st, "\"el\":") - 130) < 0.01f && has(st, "\"geom\":true"), "arm at stow");
     std::string lim = r.get("/api/status", {{"lim", "1"}}); dump("status_lim", lim);
     CHECK(has(lim, "\"lim\":{\"h\":[") && has(lim, "\"r\":["), "lim=1 adds live limits");
     CHECK(numAfter(lim, "\"h\":[", 0) < numAfter(lim, "\"h\":[", 1) && numAfter(lim, "\"r\":[", 0) < numAfter(lim, "\"r\":[", 1), "limits are min < max");
     r.get("/nope"); CHECK(r.last == 404, "unknown route -> 404");
     r.get("/api/arm/joint"); CHECK(r.last == 404, "GET on a POST route -> 404");
-    for (auto u : { "/api/chassis/drive", "/api/chassis/rotate", "/api/auto/start" }) { std::string b = r.post(u); CHECK(r.last == 501 && has(b, "CHASSIS_NOT_IMPLEMENTED"), "%s -> 501", u); }
+    for (auto u : { "/api/chassis/drive", "/api/chassis/rotate" }) { std::string b = r.post(u); CHECK(r.last == 400 && has(b, "MISSING_ARGUMENT"), "%s rejects missing arguments", u); }
+    std::string autoResult = r.post("/api/auto/start"); CHECK(r.last == 501 && has(autoResult, "CHASSIS_NOT_IMPLEMENTED"), "autonomous mode remains unimplemented");
+}
+
+static void test_chassis_endpoints()
+{
+    std::printf("[3] /api/chassis/drive + /api/chassis/rotate + e-stop\n");
+    WifiServer unavailable;
+    unavailable.registerRoutes();
+    unavailable.server.request(HTTP_POST, "/api/chassis/drive", {{"v", "0"}, {"w", "0"}});
+    CHECK(unavailable.server.code == 503 && has(unavailable.server.body, "CHASSIS_NOT_AVAILABLE"),
+          "drive stays unavailable until an application registers a chassis callback");
+    unavailable.server.request(HTTP_POST, "/api/chassis/duty", {{"max", "50"}});
+    CHECK(unavailable.server.code == 503 && has(unavailable.server.body, "CHASSIS_NOT_AVAILABLE"),
+          "duty stays unavailable until an application registers a chassis callback");
+
+    Rig r;
+    std::string b = r.post("/api/chassis/drive", {{"v", "0.25"}, {"w", "-0.5"}});
+    CHECK(r.last == 200 && std::fabs(r.chassisV - 0.25f) < 0.001f && std::fabs(r.chassisW + 0.5f) < 0.001f, "drive callback receives SI velocities");
+    b = r.post("/api/chassis/rotate", {{"deg", "90"}, {"rate", "45"}});
+    CHECK(r.last == 200 && std::fabs(r.chassisTarget - 90) < 0.001f, "rotate callback receives heading target");
+    b = r.post("/api/chassis/duty", {{"max", "40"}});
+    CHECK(r.last == 200 && std::fabs(r.chassisDuty - 40.0f) < 0.001f, "duty callback updates max duty");
+    std::string dst = r.get("/api/status");
+    CHECK(has(dst, "\"duty\":40.00"), "status reports current max duty limit");
+    b = r.post("/api/chassis/duty", {{"max", "120"}});
+    CHECK(r.last == 400 && has(b, "INVALID_ARGUMENT") && has(b, "[0.00,100.00]"), "duty above 100 refused");
+    b = r.post("/api/chassis/duty", {{"max", "-5"}});
+    CHECK(r.last == 400 && has(b, "INVALID_ARGUMENT"), "negative duty refused");
+    b = r.post("/api/chassis/duty");
+    CHECK(r.last == 400 && has(b, "MISSING_ARGUMENT"), "missing max duty refused");
+    b = r.post("/api/chassis/drive", {{"v", "nan"}, {"w", "0"}});
+    CHECK(r.last == 400 && has(b, "INVALID_ARGUMENT"), "non-finite drive argument rejected");
+    r.post("/api/estop");
+    CHECK(r.chassisV == 0 && r.chassisW == 0 && !r.chassisRotating, "e-stop callback stops chassis motion");
+    b = r.post("/api/chassis/drive", {{"v", "0.1"}, {"w", "0"}});
+    CHECK(r.last == 409 && has(b, "ESTOP_ACTIVE"), "drive refused while e-stop is latched");
+    b = r.post("/api/chassis/rotate", {{"deg", "0"}, {"rate", "45"}});
+    CHECK(r.last == 409 && has(b, "ESTOP_ACTIVE"), "rotation refused while e-stop is latched");
+    r.post("/api/estop/reset");
+
+    char buf[640];
+    StatusSnapshot autoS; autoS.autoMode = true; autoS.blockColor = "RED"; autoS.showColorModal = true; autoS.autoSpot = 2; autoS.autoState = "SPOT_SETTLE"; autoS.blockDistanceMm = 240.0f; autoS.ultrasonicMm = 310.0f;
+    buildStatusJson(buf, sizeof(buf), autoS);
+    CHECK(has(buf, "\"mode\":\"auto\"") && has(buf, "\"color\":\"RED\"") && has(buf, "\"modal\":true") && has(buf, "\"spot\":2"), "auto status JSON includes modal color");
+
+    r.web.onAutoStart([]() { return ApiResult{}; });
+    b = r.post("/api/auto/start");
+    CHECK(r.last == 200 && has(b, "\"ok\":true"), "auto start works when callback is installed");
+    r.web.onAutoStart(nullptr);
+    b = r.post("/api/auto/start");
+    CHECK(r.last == 501, "auto start falls back to 501 when unset");
 }
 
 static void test_joint_endpoint()
@@ -227,6 +284,7 @@ int main()
 {
     test_parse_and_json();
     test_page_status_basics();
+    test_chassis_endpoints();
     test_joint_endpoint();
     test_cartesian_endpoints();
     test_base_and_presets();

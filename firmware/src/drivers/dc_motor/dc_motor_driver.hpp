@@ -20,7 +20,7 @@ class MotorDriver
         volatile uint8_t prevEncState = 0;
 
         static void IRAM_ATTR encoderISR(void* arg);
-        inline uint8_t IRAM_ATTR readEncoderState() const;
+        inline __attribute__((always_inline)) uint8_t readEncoderState() const;
 
     public:
         // Initializes GPIO pins for motor direction, configures PWM channel/frequency, and attaches encoder pins/interrupts.

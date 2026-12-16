@@ -1,6 +1,7 @@
 #pragma once
 // Plain data types shared by the web layer and the control layer. No Arduino or control headers in here,
 // so the communication layer never has to include a control header (and all of it compiles on a PC for tests).
+#include <cmath>
 #include <cstdint>
 
 struct GripperStatus
@@ -29,13 +30,30 @@ struct ArmTelemetry
     float reachMin  = 0, reachMax  = 0;   // horizontal range at the current height
 };
 
+struct ChassisTelemetry
+{
+    bool  valid = false;
+    float headingDeg = 0;
+    float targetHeadingDeg = 0;
+    bool  rotating = false;
+    float maxDutyPercent = 100.0f;
+};
+
 struct StatusSnapshot
 {
-    bool           estop      = false;
-    bool           hasGripper = false;
-    GripperStatus  gripper{};
-    bool           hasArm     = false;
-    ArmTelemetry   arm{};
+    bool             estop      = false;
+    bool             autoMode   = false;
+    const char*      autoState  = nullptr;
+    const char*      blockColor = nullptr;   // "RED", "GREEN", "BLUE", or nullptr
+    bool             showColorModal = false;
+    uint8_t          autoSpot   = 0;
+    float            blockDistanceMm = NAN;
+    float            ultrasonicMm    = NAN;
+    ChassisTelemetry chassis{};
+    bool             hasGripper = false;
+    GripperStatus    gripper{};
+    bool             hasArm     = false;
+    ArmTelemetry     arm{};
 };
 
 // Result of one command. http 200 = accepted. 'error' points to a string literal (never freed).

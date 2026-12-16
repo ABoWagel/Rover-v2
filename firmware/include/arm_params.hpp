@@ -78,22 +78,22 @@ namespace ArmParams
     //  GEOMETRY                 TODO(mech)
     // =================================================================================
     constexpr float SHOULDER_HEIGHT_MM         = 153.0f;   // CONFIRMED (CAD): floor to shoulder axis
-    constexpr float SHOULDER_RADIAL_OFFSET_MM  = 15.0f;    // CONFIRMED (CAD): base axis to shoulder axis
-    constexpr float UPPER_ARM_LENGTH_MM        = 170.0f;   // CONFIRMED (CAD): shoulder axis to elbow axis
+    constexpr float SHOULDER_RADIAL_OFFSET_MM  = 10.0f;    // CONFIRMED (CAD): base axis to shoulder axis
+    constexpr float UPPER_ARM_LENGTH_MM        = 150.0f;   // CONFIRMED (CAD): shoulder axis to elbow axis
     constexpr float FOREARM_LENGTH_MM          = 130.0f;   // CONFIRMED (CAD): elbow axis -> wrist pivot (the point the firmware tracks)
     constexpr bool  ELBOW_ABSOLUTE             = true;     // CONFIRMED: elbow servo sets the forearm angle from horizontal; the gripper stays horizontal
-    constexpr float TOOL_OFFSET_REACH_MM       = 0.0f;     // TODO(mech) wrist pivot -> grasp point, horizontal (|offset| = 64 mm; split into reach/height still unknown)
-    constexpr float TOOL_OFFSET_HEIGHT_MM      = 0.0f;     // TODO(mech) vertical component (up +)
+    constexpr float TOOL_OFFSET_REACH_MM       = 66.0f;    // CONFIRMED (CAD): wrist pivot -> pad centre, horizontal
+    constexpr float TOOL_OFFSET_HEIGHT_MM      = 0.0f;     // wrist pivot -> pad centre, vertical (48 mm pad height = 24 mm half-height to bottom)
     constexpr bool  PREFER_ELBOW_UP            = true;
 
     // Workspace bounds used by the vertical/horizontal moves and the limit feedback.
-    constexpr float MIN_REACH_MM               = 50.0f;    // TODO(mech) closest the grasp point may get to the base axis
-    constexpr float MIN_HEIGHT_MM              = 0.0f;     // TODO(mech) ground (z = 0); raise it for extra clearance
+    constexpr float MIN_REACH_MM               = 100.0f;   // minimum safe reach from base axis
+    constexpr float MIN_HEIGHT_MM              = 0.0f;     // ground (z = 0); raise to 24 mm for gripper bottom clearance
 
     // Set to true ONLY after the four lengths above are real. While false, reach/height
     // moves and presets return GEOMETRY_NOT_CONFIGURED (angle moves still work, so you can
     // calibrate with them).
-    constexpr bool  GEOMETRY_CONFIRMED         = false;    // TODO(mech)
+    constexpr bool  GEOMETRY_CONFIRMED         = true;
 
     // =================================================================================
     //  JOINTS                   TODO(mech): pins, servo calibration, limits, zero offsets
@@ -128,8 +128,8 @@ namespace ArmParams
     constexpr bool BENCH = false;
 #endif
     constexpr ArmJointParams BASE_JOINT_RAW     = BENCH ? ArmJointParams{ 19, 500, 2400, -90.0f, 90.0f, -30.0f,  30.0f,    0.0f, +1, 20.0f, 1.0f } : ArmJointParams{ 19, 500, 2400, -90.0f, 90.0f, -90.0f,  90.0f,    0.0f, +1, 60.0f, 1.0f };
-    constexpr ArmJointParams SHOULDER_JOINT_RAW = BENCH ? ArmJointParams{ 18, 500, 2400, -90.0f, 90.0f,  47.5f,  77.5f, -125.0f, +1, 15.0f, 1.0f } : ArmJointParams{ 18, 500, 2400, -90.0f, 90.0f,  20.0f, 105.0f, -125.0f, +1, 40.0f, 2.0f };
-    constexpr ArmJointParams ELBOW_JOINT_RAW    = BENCH ? ArmJointParams{  4, 500, 2400, -90.0f, 90.0f, -30.0f,  30.0f,    0.0f, +1, 20.0f, 1.0f } : ArmJointParams{  4, 500, 2400, -90.0f, 90.0f, -85.0f,  85.0f,    0.0f, +1, 50.0f, 1.0f };
+    constexpr ArmJointParams SHOULDER_JOINT_RAW = BENCH ? ArmJointParams{ 18, 500, 2400, -90.0f, 90.0f,  25.0f,  55.0f,  -80.0f, +1, 15.0f, 2.0f } : ArmJointParams{ 18, 500, 2400, -90.0f, 90.0f,  -5.0f,  85.0f,  -80.0f, +1, 40.0f, 2.0f };
+    constexpr ArmJointParams ELBOW_JOINT_RAW    = BENCH ? ArmJointParams{  4, 500, 2400, -90.0f, 90.0f, -30.0f,  30.0f,    0.0f, +1, 20.0f, 1.0f } : ArmJointParams{  4, 500, 2400, -90.0f, 90.0f, -90.0f,  90.0f,    0.0f, +1, 50.0f, 1.0f };
 
     // ---- REVERSE ALL SERVO DIRECTIONS (one switch) ------------------------------------------
     // true  : every joint turns the opposite way for the same joint angle. The servo angle is mirrored around the servo
@@ -148,7 +148,7 @@ namespace ArmParams
     constexpr ArmJointParams ELBOW_JOINT    = REVERSE_SERVOS ? reverseDirection(ELBOW_JOINT_RAW)    : ELBOW_JOINT_RAW;
 
     constexpr float     BASE_START_DEG = 0.0f;
-    constexpr ArmAngles STOW_ANGLES    = BENCH ? ArmAngles{ 62.5f, 0.0f } : ArmAngles{ 100.0f, -30.0f };   // folded, parked   TODO(mech)  (elbow = forearm angle from horizontal, + up)
+    constexpr ArmAngles STOW_ANGLES    = BENCH ? ArmAngles{ 40.0f, 0.0f } : ArmAngles{ 85.0f, -30.0f };   // folded, parked   TODO(mech)  (elbow = forearm angle from horizontal, + up)
 
     // ---- SOFT START -------------------------------------------------------------------------
     // Hobby servos have no position feedback, so the firmware cannot know where the arm really is
@@ -158,16 +158,16 @@ namespace ArmParams
     //   * Arm is anywhere else          -> ONE unavoidable jump (|real pose - BOOT_ANGLES|), then gentle.
     // So BOOT_ANGLES must be a pose the arm ALWAYS returns to when switched off: the pose it rests
     // in on its cradle / hard stop with the servos limp. Equal to STOW_ANGLES = no soft move.
-    constexpr ArmAngles BOOT_ANGLES        = BENCH ? ArmAngles{ 62.5f, 0.0f } : ArmAngles{ 62.5f, 0.0f };     // PLACEHOLDER = servo CENTRE (servo 0 deg) of shoulder and elbow,
+    constexpr ArmAngles BOOT_ANGLES        = BENCH ? ArmAngles{ 40.0f, 0.0f } : ArmAngles{ 40.0f, 0.0f };     // PLACEHOLDER = servo CENTRE (servo 0 deg) of shoulder and elbow,
                                                                    // the safest first pulse. TODO(mech): replace with the real resting pose.
     constexpr float     BOOT_SERVO_MARGIN_DEG = 10.0f;             // guard: the first pulse must be >= 10 deg from a servo end
     constexpr float     BOOT_SPEED_DEG_S   = 12.0f;                // slow, gentle
     constexpr uint16_t  BOOT_STAGGER_MS    = 400;                  // pause between joints' first pulses
-    constexpr ArmAngles CARRY_ANGLES   = BENCH ? ArmAngles{ 62.5f, 0.0f } : ArmAngles{  60.0f, -30.0f };   // compact, safe to drive   TODO(mech)  (elbow = forearm angle from horizontal)
+    constexpr ArmAngles CARRY_ANGLES   = BENCH ? ArmAngles{ 40.0f, 0.0f } : ArmAngles{ 60.0f, -30.0f };   // compact, safe to drive   TODO(mech)  (elbow = forearm angle from horizontal)
 
     // rotatePos: upper arm vertical, forearm folded back. Compact so the swept circle is small and
     // nothing hangs low. The base is ONLY allowed to rotate while the arm is in this pose.
-    constexpr ArmAngles ROTATE_ANGLES  = BENCH ? ArmAngles{ 62.5f, 0.0f } : ArmAngles{  90.0f, -30.0f };   // TODO(mech) check clearance on the real arm  (elbow = forearm angle from horizontal)
+    constexpr ArmAngles ROTATE_ANGLES  = BENCH ? ArmAngles{ 40.0f, 0.0f } : ArmAngles{ 85.0f, -30.0f };   // TODO(mech) check clearance on the real arm  (elbow = forearm angle from horizontal)
 
     constexpr float CARTESIAN_SPEED_MM_PER_SEC = 50.0f;        // TODO(mech) tip speed for straight-line moves
 
@@ -180,10 +180,10 @@ namespace ArmParams
     constexpr float GRASP_HEIGHT_MM   = 25.0f;     // TODO(mech) grasp point above the block's bottom face
     constexpr float RELEASE_MARGIN_MM = 3.0f;      // release this far above the platform
 
-    constexpr float PICK_REACH_MM     = 220.0f;    // TODO(mech)
-    constexpr float PLATFORM_1_HEIGHT_MM = 100.0f, PLATFORM_1_REACH_MM = 220.0f;   // height CONFIRMED; reach TODO(mech)
-    constexpr float PLATFORM_2_HEIGHT_MM = 200.0f, PLATFORM_2_REACH_MM = 220.0f;   // height CONFIRMED; reach TODO(mech)
-    constexpr float PLATFORM_3_HEIGHT_MM = 300.0f, PLATFORM_3_REACH_MM = 220.0f;   // height CONFIRMED; reach TODO(mech)
+    constexpr float PICK_REACH_MM     = 250.0f;    // reachable inside [-5..85] shoulder, [-90..90] elbow
+    constexpr float PLATFORM_1_HEIGHT_MM = 100.0f, PLATFORM_1_REACH_MM = 250.0f;   // height CONFIRMED
+    constexpr float PLATFORM_2_HEIGHT_MM = 200.0f, PLATFORM_2_REACH_MM = 250.0f;   // height CONFIRMED
+    constexpr float PLATFORM_3_HEIGHT_MM = 300.0f, PLATFORM_3_REACH_MM = 250.0f;   // height CONFIRMED
 
     constexpr ArmPreset PRESETS[] =
     {

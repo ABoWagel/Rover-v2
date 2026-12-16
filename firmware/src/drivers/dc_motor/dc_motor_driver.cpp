@@ -11,19 +11,42 @@
 uint8_t MotorDriver::nextChannelIndex = 0;
 bool MotorDriver::timerInitialized = false;
 
+static const DRAM_ATTR int8_t ENC_TRANSITION[16] = {
+     0, +1, -1,  0,
+    -1,  0,  0, +1,
+    +1,  0,  0, -1,
+     0, -1, +1,  0
+};
+
 MotorDriver::MotorDriver(uint8_t pwmPin, uint8_t dirPinA, uint8_t dirPinB, uint8_t encPinA, uint8_t encPinB)
     : pwmPin(pwmPin), dirPinA(dirPinA), dirPinB(dirPinB), encPinA(encPinA), encPinB(encPinB)
 {
     ledcChannel = static_cast<ledc_channel_t>(nextChannelIndex++);
 }
 
+
+// Keep this inline so the ISR does not call out of its IRAM section.
+inline __attribute__((always_inline)) uint8_t MotorDriver::readEncoderState() const
+{
+    // gpio_get_level is IRAM-safe; digitalRead is not guaranteed to be.
+    return (gpio_get_level(static_cast<gpio_num_t>(encPinA)) << 1) |
+            gpio_get_level(static_cast<gpio_num_t>(encPinB));
+}
+
+
 void MotorDriver::init()
 {
     pinMode(dirPinA, OUTPUT);
-    pinMode(dirPinB, OUTPUT);
+    if (dirPinB != 255)
+    {
+        pinMode(dirPinB, OUTPUT);
+    }
 
     digitalWrite(dirPinA, LOW);
-    digitalWrite(dirPinB, LOW);
+    if (dirPinB != 255)
+    {
+        digitalWrite(dirPinB, LOW);
+    }
 
     if (!timerInitialized)
     {
@@ -73,12 +96,18 @@ void MotorDriver::setDutyCycle(float dutyCycle)
     if (dutyCycle > 0)
     {
         digitalWrite(dirPinA, HIGH);
-        digitalWrite(dirPinB, LOW);
+        if (dirPinB != 255)
+        {
+            digitalWrite(dirPinB, LOW);
+        }
     }
     else if (dutyCycle < 0)
     {
         digitalWrite(dirPinA, LOW);
-        digitalWrite(dirPinB, HIGH);
+        if (dirPinB != 255)
+        {
+            digitalWrite(dirPinB, HIGH);
+        }
     }
     else
     {
@@ -93,7 +122,10 @@ void MotorDriver::setDutyCycle(float dutyCycle)
 void MotorDriver::brake()
 {
     digitalWrite(dirPinA, HIGH);
-    digitalWrite(dirPinB, HIGH);
+    if (dirPinB != 255)
+    {
+        digitalWrite(dirPinB, HIGH);
+    }
     ledc_set_duty(LEDC_MODE, ledcChannel, 0);
     ledc_update_duty(LEDC_MODE, ledcChannel);
 }
@@ -101,7 +133,10 @@ void MotorDriver::brake()
 void MotorDriver::coast()
 {
     digitalWrite(dirPinA, LOW);
-    digitalWrite(dirPinB, LOW);
+    if (dirPinB != 255)
+    {
+        digitalWrite(dirPinB, LOW);
+    }
     ledc_set_duty(LEDC_MODE, ledcChannel, 0);
     ledc_update_duty(LEDC_MODE, ledcChannel);
 }
@@ -117,5 +152,14 @@ void MotorDriver::resetTicks()
     motorPosition = 0;
 }
 
-inline uint8_t IRAM_ATTR MotorDriver::readEncoderState() const { return 0; }
-void IRAM_ATTR MotorDriver::encoderISR(void *arg) {}
+void IRAM_ATTR MotorDriver::encoderISR(void *arg)
+{
+    MotorDriver *self = static_cast<MotorDriver *>(arg);
+
+    uint8_t curr = self->readEncoderState();
+    uint8_t idx  = (self->prevEncState << 2) | curr;
+
+    // Not "+=": compound assignment on volatile is deprecated in C++20.
+    self->motorPosition = self->motorPosition + ENC_TRANSITION[idx];
+    self->prevEncState  = curr;
+}

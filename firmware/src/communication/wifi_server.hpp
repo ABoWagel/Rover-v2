@@ -15,8 +15,11 @@
 //   POST /api/arm/horizontal?x=N    reach in mm, height is kept
 //   POST /api/arm/vertical?z=N      height in mm, reach is kept
 //   POST /api/arm/preset?i=N        preset index
-//   POST /api/estop , /api/estop/reset      software stop latch (arm + gripper). NOT a substitute for the physical e-stop.
-//   POST /api/chassis/drive|rotate , /api/auto/start     answer 501 until the chassis is implemented
+//   POST /api/chassis/drive?v=MPS&w=RADPS     differential-drive velocity
+//   POST /api/chassis/rotate?deg=D&rate=DEGPS absolute heading target
+//   POST /api/chassis/duty?max=PCT            DC motor PWM duty limit [0..100]
+//   POST /api/estop , /api/estop/reset      software stop latch. NOT a substitute for the physical e-stop.
+//   POST /api/auto/start             answers 501 until autonomous mode is implemented
 //
 // Replies: 200 {"ok":true}, or an error {"error":"NAME"[, "allowed":[min,max]]} with
 //   400 = the command itself is not doable / bad argument, 409 = right command, wrong state (e-stop, base turning, geometry),
@@ -30,6 +33,12 @@ class WifiServer
         using ArmValueFn      = std::function<ApiResult(float)>;
         using ArmPresetFn     = std::function<ApiResult(int)>;
         using ArmStatusFn     = std::function<ArmTelemetry(bool withLimits)>;
+        using ChassisDriveFn  = std::function<ApiResult(float linearMps, float angularRadPerSec)>;
+        using ChassisRotateFn = std::function<ApiResult(float headingDeg, float maxRateDegPerSec)>;
+        using ChassisDutyFn   = std::function<ApiResult(float maxDutyPercent)>;
+        using ChassisStatusFn = std::function<ChassisTelemetry()>;
+        using AutoStartFn     = std::function<ApiResult()>;
+        using AutoStatusFn    = std::function<void(StatusSnapshot&)>;
         using EstopFn         = std::function<void(bool latched)>;
 
         explicit WifiServer(uint16_t port = 80);
@@ -48,6 +57,12 @@ class WifiServer
         void onArmVertical(ArmValueFn fn)        { armVertical = std::move(fn); }
         void onArmPreset(ArmPresetFn fn)         { armPreset = std::move(fn); }
         void onArmStatus(ArmStatusFn fn)         { armStatus = std::move(fn); }
+        void onChassisDrive(ChassisDriveFn fn)  { chassisDrive = std::move(fn); }
+        void onChassisRotate(ChassisRotateFn fn){ chassisRotate = std::move(fn); }
+        void onChassisDuty(ChassisDutyFn fn)    { chassisDuty = std::move(fn); }
+        void onChassisStatus(ChassisStatusFn fn){ chassisStatus = std::move(fn); }
+        void onAutoStart(AutoStartFn fn)        { autoStart = std::move(fn); }
+        void onAutoStatus(AutoStatusFn fn)      { autoStatus = std::move(fn); }
         void onEstop(EstopFn fn)                 { estopFn = std::move(fn); }
 
         bool estopLatched() const { return estop; }
@@ -60,6 +75,12 @@ class WifiServer
         ArmValueFn      armBase, armHorizontal, armVertical;
         ArmPresetFn     armPreset;
         ArmStatusFn     armStatus;
+        ChassisDriveFn  chassisDrive;
+        ChassisRotateFn chassisRotate;
+        ChassisDutyFn   chassisDuty;
+        ChassisStatusFn chassisStatus;
+        AutoStartFn     autoStart;
+        AutoStatusFn    autoStatus;
         EstopFn         estopFn;
         bool            estop = false;     // latched until /api/estop/reset
 
@@ -73,6 +94,10 @@ class WifiServer
         void handleArmHorizontal();
         void handleArmVertical();
         void handleArmPreset();
+        void handleChassisDrive();
+        void handleChassisRotate();
+        void handleChassisDuty();
+        void handleAutoStart();
         void handleEstop(bool latch);
         void handleNotImplemented();
 

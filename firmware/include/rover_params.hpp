@@ -15,6 +15,7 @@ namespace RoverParams
     constexpr float DEFAULT_KI = 0.0f;
     constexpr float DEFAULT_KD = 0.0f;
     constexpr float MAX_INTEGRAL = 0.0f;
+    constexpr float DEFAULT_MAX_DUTY_PERCENT = 10.0f;
     constexpr float MAX_WHEEL_RAD_PER_SEC = 19.89f;
     constexpr float CHASSIS_HEADING_KP = 1.5f;
     constexpr float CHASSIS_HEADING_TOLERANCE_DEG = 2.0f;

@@ -386,6 +386,7 @@ void setup()
         rightWheel.setPIDGains(RoverParams::DEFAULT_KP, RoverParams::DEFAULT_KI,
                                RoverParams::DEFAULT_KD, RoverParams::MAX_INTEGRAL);
         chassis.setInversion(Pins::INVERT_LEFT_SIDE, Pins::INVERT_RIGHT_SIDE);
+        chassis.setMaxDutyCycle(RoverParams::DEFAULT_MAX_DUTY_PERCENT);
         chassis.resetOdometry();
         chassisReady = true;
         lastChassisUpdateMs = millis();

@@ -142,7 +142,7 @@ button:active{background:#212c42}button:disabled{opacity:.4}
   <hr>
   <div class="chbar">
    <div class="seg chseg"><button id="cStick" class="sel" type="button">Stick</button><button id="cPad" type="button">Buttons</button></div>
-   <div class="r chduty" id="gDuty"><span class="lab">Duty</span><div class="sl"><input id="dS" type="range" min="10" max="100" step="5" value="100" aria-label="DC motor max duty limit"></div><span class="val" id="dV">100%</span></div>
+   <div class="r chduty" id="gDuty"><span class="lab">Duty</span><div class="sl"><input id="dS" type="range" min="10" max="100" step="5" value="10" aria-label="DC motor max duty limit"></div><span class="val" id="dV">10%</span></div>
   </div>
   <div class="r chspd" id="gSpd"><span class="lab">Speed</span><div class="sl"><input id="spS" type="range" min="10" max="100" step="5" value="100" aria-label="Chassis drive speed limit"></div><span class="val" id="spV">100% (0.50m/s)</span></div>
   <div class="jw" id="gDrive">

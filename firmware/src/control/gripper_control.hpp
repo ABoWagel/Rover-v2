@@ -14,6 +14,9 @@ class GripperControl
         uint16_t stepDelayMs;
         int      currentAngle, targetAngle;
         uint32_t lastStepMs = 0;
+        bool     idleDisablePending = false;
+        bool     idleTimerArmed     = false;
+        uint32_t idleDisableAtMs    = 0;
 
         int   angleForWidth(float mm) const;
         float widthForAngle(int angle) const;

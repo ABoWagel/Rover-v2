@@ -96,9 +96,11 @@ class ArmControl
         static constexpr size_t BOOT_ORDER[3] = {2, 1, 0};   // ELBOW first, then shoulder, then base
 
         // ---- phased single-servo scheduling (never run two joint servos simultaneously on joint moves) ----
-        int8_t   activeJoint      = -1;      // -1 = idle, 0 = BASE, 1 = SHOULDER, 2 = ELBOW
-        bool     phaseWaitActive  = false;
-        uint32_t phaseWaitUntilMs = 0;
+        int8_t   activeJoint         = -1;      // -1 = idle, 0 = BASE, 1 = SHOULDER, 2 = ELBOW
+        bool     phaseWaitActive     = false;
+        uint32_t phaseWaitUntilMs    = 0;
+        bool     baseDisablePending  = false;   // power down Base PWM after settling (0 gravity load)
+        uint32_t baseDisableAtMs     = 0;
 
         // ---- safe base rotation ----------------------------------------------------------
         enum class RotationPhase : uint8_t { IDLE, WAIT_ARM, ROTATING };

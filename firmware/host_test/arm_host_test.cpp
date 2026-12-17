@@ -633,6 +633,15 @@ static void test_phased_single_servo_scheduling()
     CHECK(pausedBetween, "phase settle gap (%u ms) observed between servos", (unsigned)r.cfg.phaseGapMs);
     CHECK(near(r.arm.jointAngle(ArmJoint::SHOULDER), 40.0f, 0.01f) &&
           near(r.arm.jointAngle(ArmJoint::ELBOW),    60.0f, 0.01f), "arrived at both joint targets");
+
+    // Non-gravity BASE servo must power down PWM after settling to cut idle holding current.
+    for (int i = 0; i < 40; ++i) r.tick();
+    CHECK(!r.b.isEnabled(), "idle base servo PWM is disabled when not turning");
+    CHECK(r.arm.moveBaseTo(30.0f) == ArmStatus::OK, "base move wakes base servo cleanly");
+    r.run(20);
+    CHECK(near(r.arm.jointAngle(ArmJoint::BASE), 30.0f, 0.01f), "base reached 30");
+    for (int i = 0; i < 40; ++i) r.tick();
+    CHECK(!r.b.isEnabled(), "base servo PWM disables again after arriving");
 }
 
 int main()

@@ -149,6 +149,14 @@ int main()
         for (int i = 0; i < 5000 && g.isMoving(); ++i) { tt += GRIPPER_STEP_DELAY_MS + 1; g.update(tt); }
         CHECK(g.angle() == GRIPPER_OPEN_ANGLE, "and back to open again (%d)", g.angle());
         CHECK(near(g.width(), GRIPPER_OPEN_WIDTH_MM, 0.01f), "open width %.1f mm", g.width());
+
+        // Open gripper drops PWM after 200 ms settle to save current; closing keeps holding torque ON.
+        for (int i = 0; i < 30; ++i) { tt += 10; g.update(tt); }
+        CHECK(!servo.isEnabled() && pulseNow() == 0.0f, "open idle gripper disables PWM (0 holding current)");
+        g.close();
+        for (int i = 0; i < 5000 && g.isMoving(); ++i) { tt += GRIPPER_STEP_DELAY_MS + 1; g.update(tt); }
+        for (int i = 0; i < 30; ++i) { tt += 10; g.update(tt); }
+        CHECK(servo.isEnabled() && pulseNow() > 400.0f, "closed gripper keeps PWM enabled to hold block");
     }
 
     std::printf("\n%d checks passed, %d failed\n", passed, failed);

@@ -105,8 +105,9 @@ namespace
             return;
         }
 
-        // IDLE: keep arm clock synced and wait out settle gap before giving bus to next servo
+        // IDLE: keep arm clock synced, let idle open gripper PWM shut off, and wait out settle gap
         arm.syncClock(now);
+        if (!gripBusy) gripper.update(now);
         if (static_cast<int32_t>(now - servoGapUntil) < 0) return;
 
         if (armBusy)

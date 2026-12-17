@@ -205,6 +205,8 @@ bool ArmControl::init()
     activeJoint = -1;
     phaseWaitActive = false;
     phaseWaitUntilMs = 0;
+    baseDisablePending = false;
+    baseDisableAtMs = 0;
     firstUpdate = true;
     initialized = true;
     return true;
@@ -289,11 +291,24 @@ void ArmControl::update(uint32_t nowMs)
         if (nowMs - bootStartMs < static_cast<uint32_t>(k) * cfg.bootStaggerMs) break;   // later joints wait too
         servo[i]->setAngle(servoAngleFor(i, current[i]));
         started[i] = true;
+        if (i == 0)
+        {
+            baseDisablePending = true;
+            baseDisableAtMs    = nowMs + std::max<uint16_t>(cfg.phaseGapMs, 150);
+        }
         if (cfg.bootStaggerMs > 0 && cfg.phaseGapMs > 0)
         {
             phaseWaitActive  = true;
             phaseWaitUntilMs = nowMs + cfg.phaseGapMs;
         }
+    }
+
+    // Power down non-gravity BASE PWM after settling so idle holding current drops to zero.
+    if (baseDisablePending && rotation == RotationPhase::IDLE && activeJoint != 0 &&
+        static_cast<int32_t>(nowMs - baseDisableAtMs) >= 0)
+    {
+        servo[0]->disable();
+        baseDisablePending = false;
     }
 
     if (!bootPulsesSent()) return;   // wait until all boot pulses are staggered out before moving any servo
@@ -314,6 +329,7 @@ void ArmControl::update(uint32_t nowMs)
     // Safe rotation: the base is released ONLY once shoulder+elbow sit in rotatePos.
     if (rotation == RotationPhase::WAIT_ARM && armAtRotatePose())
     {
+        baseDisablePending = false;
         setTarget(0, baseGoal, maxSpeed(0));
         rotation = RotationPhase::ROTATING;
     }
@@ -385,7 +401,11 @@ void ArmControl::update(uint32_t nowMs)
     }
 
     if (rotation == RotationPhase::ROTATING && current[0] == target[0])
+    {
         rotation = RotationPhase::IDLE;
+        baseDisablePending = true;
+        baseDisableAtMs    = nowMs + std::max<uint16_t>(cfg.phaseGapMs, 150);
+    }
 }
 
 // ====================================================================================
@@ -447,6 +467,7 @@ ArmStatus ArmControl::moveBaseTo(float angleDeg)
     // Already turning: the arm is locked in rotatePos, so simply retarget.
     if (rotation == RotationPhase::ROTATING)
     {
+        baseDisablePending = false;
         setTarget(0, goal, maxSpeed(0));
         return ArmStatus::OK;
     }
@@ -458,6 +479,7 @@ ArmStatus ArmControl::moveBaseTo(float angleDeg)
         return ArmStatus::OK;
     }
 
+    baseDisablePending = false;
     baseGoal = goal;
 
     if (armAtRotatePose())
@@ -813,6 +835,11 @@ void ArmControl::stop()
     activeJoint = -1;
     phaseWaitActive = false;
     phaseWaitUntilMs = 0;
+    if (started[0] && servo[0]->isEnabled())
+    {
+        baseDisablePending = true;
+        baseDisableAtMs    = lastUpdateMs + std::max<uint16_t>(cfg.phaseGapMs, 150);
+    }
     for (size_t i = 0; i < 3; ++i) target[i] = current[i];
 }
 

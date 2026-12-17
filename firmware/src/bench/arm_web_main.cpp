@@ -111,9 +111,15 @@ namespace
     bool     imuReady = false;
     bool     chassisReady = false;
     bool     headingActive = false;
+    float    headingCurrentRad = 0.0f;
     float    targetHeadingRad = 0.0f;
     float    targetHeadingDeg = 0.0f;
     float    headingMaxRateRadPerSec = 0.0f;
+    float    headingTurnRateRadPerSec = 0.0f;
+    float    manualAngularRadPerSec = 0.0f;
+    uint32_t headingDurationMs = 0;
+    uint32_t headingStartMs = 0;
+    uint32_t lastManualCmdMs = 0;
     uint32_t lastChassisUpdateMs = 0;
 
     inline bool isAutoActive()
@@ -185,7 +191,7 @@ namespace
     ChassisTelemetry chassisTelemetry()
     {
         if (!chassisReady) return {};
-        const float yawRad = imuReady ? (imu.data().yawDeg * kDegToRad) : chassis.getHeading();
+        const float yawRad = imuReady ? (imu.data().yawDeg * kDegToRad) : headingCurrentRad;
         const float headingDeg = wrapDegrees(-yawRad * kRadToDeg);
         return {true, headingDeg, headingActive ? targetHeadingDeg : headingDeg, headingActive, chassis.getMaxDutyCycle()};
     }
@@ -199,6 +205,16 @@ namespace
         return ApiResult{};
     }
 
+    ApiResult chassisStop()
+    {
+        if (!chassisReady) return ApiResult{503, "CHASSIS_NOT_AVAILABLE"};
+        headingActive = false;
+        headingTurnRateRadPerSec = 0.0f;
+        manualAngularRadPerSec = 0.0f;
+        chassis.stop();
+        return ApiResult{};
+    }
+
     ApiResult chassisDrive(float linearMps, float angularRadPerSec)
     {
         if (!chassisReady) return ApiResult{503, "CHASSIS_NOT_AVAILABLE"};
@@ -209,8 +225,18 @@ namespace
         const float maxLinear = RoverParams::MAX_WHEEL_RAD_PER_SEC * RoverParams::WHEEL_RADIUS_M;
         const float maxAngular = 2.0f * maxLinear / RoverParams::TRACK_WIDTH_M;
         headingActive = false;
-        chassis.setVelocity(std::clamp(linearMps, -maxLinear, maxLinear),
-                            std::clamp(angularRadPerSec, -maxAngular, maxAngular));
+        headingTurnRateRadPerSec = 0.0f;
+        if (linearMps == 0.0f && angularRadPerSec == 0.0f)
+        {
+            manualAngularRadPerSec = 0.0f;
+            chassis.stop();
+            return ApiResult{};
+        }
+        const float clampedV = std::clamp(linearMps, -maxLinear, maxLinear);
+        const float clampedW = std::clamp(angularRadPerSec, -maxAngular, maxAngular);
+        manualAngularRadPerSec = clampedW;
+        lastManualCmdMs = millis();
+        chassis.setVelocity(clampedV, clampedW);
         return ApiResult{};
     }
 
@@ -229,8 +255,24 @@ namespace
 
         targetHeadingDeg = wrapDegrees(headingDeg);
         targetHeadingRad = -targetHeadingDeg * kDegToRad;
+        if (imuReady) headingCurrentRad = imu.data().yawDeg * kDegToRad;
+        const float deltaRad = wrapRadians(targetHeadingRad - headingCurrentRad);
+        const float tolerance = RoverParams::CHASSIS_HEADING_TOLERANCE_DEG * kDegToRad;
+        manualAngularRadPerSec = 0.0f;
+        if (std::fabs(deltaRad) <= tolerance)
+        {
+            headingActive = false;
+            headingCurrentRad = targetHeadingRad;
+            chassis.stop();
+            return ApiResult{};
+        }
+
+        // Turn with a single fixed Left/Right rate (never flipping direction mid-turn).
+        headingTurnRateRadPerSec = (deltaRad >= 0.0f) ? headingMaxRateRadPerSec : -headingMaxRateRadPerSec;
+        headingDurationMs = static_cast<uint32_t>(std::lround((std::fabs(deltaRad) / headingMaxRateRadPerSec) * 1000.0f));
+        headingStartMs = millis();
         headingActive = true;
-        chassis.setVelocity(0.0f, 0.0f);
+        chassis.setVelocity(0.0f, headingTurnRateRadPerSec);
         return ApiResult{};
     }
 
@@ -307,20 +349,45 @@ namespace
 #endif
         else if (headingActive)
         {
-            const float currentYawRad = imuReady ? (imu.data().yawDeg * kDegToRad) : chassis.getHeading();
-            const float error = wrapRadians(targetHeadingRad - currentYawRad);
-            const float tolerance = RoverParams::CHASSIS_HEADING_TOLERANCE_DEG * kDegToRad;
-            if (std::fabs(error) <= tolerance)
+            const uint32_t rotElapsedMs = now - headingStartMs;
+            if (imuReady)
             {
-                headingActive = false;
-                chassis.setVelocity(0.0f, 0.0f);
+                headingCurrentRad = imu.data().yawDeg * kDegToRad;
+                const float remaining = (headingTurnRateRadPerSec >= 0.0f)
+                    ? wrapRadians(targetHeadingRad - headingCurrentRad)
+                    : wrapRadians(headingCurrentRad - targetHeadingRad);
+                const float tolerance = RoverParams::CHASSIS_HEADING_TOLERANCE_DEG * kDegToRad;
+                const uint32_t maxTurnMs = headingDurationMs * 2u + 500u;
+                if (remaining <= tolerance || rotElapsedMs >= maxTurnMs)
+                {
+                    headingActive = false;
+                    headingTurnRateRadPerSec = 0.0f;
+                    chassis.stop();
+                }
+                else
+                {
+                    chassis.setVelocity(0.0f, headingTurnRateRadPerSec);
+                }
             }
             else
             {
-                const float angular = std::clamp(RoverParams::CHASSIS_HEADING_KP * error,
-                                                 -headingMaxRateRadPerSec, headingMaxRateRadPerSec);
-                chassis.setVelocity(0.0f, angular);
+                headingCurrentRad = wrapRadians(headingCurrentRad + headingTurnRateRadPerSec * dt);
+                if (rotElapsedMs >= headingDurationMs)
+                {
+                    headingActive = false;
+                    headingTurnRateRadPerSec = 0.0f;
+                    headingCurrentRad = targetHeadingRad;
+                    chassis.stop();
+                }
+                else
+                {
+                    chassis.setVelocity(0.0f, headingTurnRateRadPerSec);
+                }
             }
+        }
+        else if (!imuReady && manualAngularRadPerSec != 0.0f && (now - lastManualCmdMs) < 500)
+        {
+            headingCurrentRad = wrapRadians(headingCurrentRad + manualAngularRadPerSec * dt);
         }
         chassis.update(dt);
     }
@@ -412,6 +479,7 @@ void setup()
     web.onArmPreset    ([](int i)     { return autoMode.isActive() ? ApiResult{409, "AUTO_ACTIVE"} : ArmApi::preset(arm, i); });
     web.onArmStatus    ([](bool lim)  { return ArmApi::telemetry(arm, lim); });
     web.onChassisDrive ([](float v, float w) { return chassisDrive(v, w); });
+    web.onChassisStop  ([]() { return chassisStop(); });
     web.onChassisRotate([](float deg, float rate) { return chassisRotate(deg, rate); });
     web.onChassisDuty  ([](float maxDuty) { return chassisSetDuty(maxDuty); });
     web.onChassisStatus([]() { return chassisTelemetry(); });
@@ -457,6 +525,7 @@ void setup()
     });
 #elif defined(ROVER_WEB_WITH_CHASSIS)
     web.onChassisDrive ([](float v, float w) { return chassisDrive(v, w); });
+    web.onChassisStop  ([]() { return chassisStop(); });
     web.onChassisRotate([](float deg, float rate) { return chassisRotate(deg, rate); });
     web.onChassisDuty  ([](float maxDuty) { return chassisSetDuty(maxDuty); });
     web.onChassisStatus([]() { return chassisTelemetry(); });

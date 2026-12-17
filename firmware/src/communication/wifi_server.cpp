@@ -30,6 +30,7 @@ void WifiServer::registerRoutes()
     server.on("/api/estop",             HTTP_POST, [this]() { handleEstop(true); });
     server.on("/api/estop/reset",       HTTP_POST, [this]() { handleEstop(false); });
     server.on("/api/chassis/drive",     HTTP_POST, [this]() { handleChassisDrive(); });
+    server.on("/api/chassis/stop",      HTTP_POST, [this]() { handleChassisStop(); });
     server.on("/api/chassis/rotate",    HTTP_POST, [this]() { handleChassisRotate(); });
     server.on("/api/chassis/duty",      HTTP_POST, [this]() { handleChassisDuty(); });
     server.on("/api/auto/start",        HTTP_POST, [this]() { handleAutoStart(); });
@@ -199,6 +200,12 @@ void WifiServer::handleChassisDrive()
     float linearMps = 0, angularRadPerSec = 0;
     if (!requiredFloat("v", linearMps) || !requiredFloat("w", angularRadPerSec)) return;
     sendResult(chassisDrive(linearMps, angularRadPerSec));
+}
+
+void WifiServer::handleChassisStop()
+{
+    if (!chassisStop) { sendError(503, "CHASSIS_NOT_AVAILABLE"); return; }
+    sendResult(chassisStop());
 }
 
 void WifiServer::handleChassisRotate()

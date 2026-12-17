@@ -113,11 +113,80 @@ void test_skinny_blue_wire_rejected_by_aspect_ratio() {
     TEST_ASSERT_FALSE(res.found);
 }
 
+void test_large_red_platform_accepted() {
+    std::vector<uint16_t> pixels(W * H);
+    // Warm-white mat should still be rejected while large platform passes
+    fillFrame(pixels, makeBigEndianRgb565(240, 225, 210));
+
+    // Large 80x55 red platform (area = 4400 px > old 2200 limit)
+    drawRect(pixels, 40, 45, 80, 55, makeBigEndianRgb565(190, 45, 45));
+
+    camera_fb_t fb{
+        reinterpret_cast<uint8_t*>(pixels.data()),
+        pixels.size() * sizeof(uint16_t),
+        W, H, PIXFORMAT_RGB565
+    };
+
+    ColorBlockDetector detector;
+    BlockDetection res = detector.detect(&fb);
+
+    TEST_ASSERT_TRUE(res.found);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(BlockColor::RED), static_cast<uint8_t>(res.color));
+    TEST_ASSERT_EQUAL_UINT16(4400, res.area);
+}
+
+void test_rgb_gradients_detected_across_shades() {
+    std::vector<uint16_t> pixels(W * H);
+    ColorBlockDetector detector;
+
+    // 1) Vertical red gradient: dark shaded red -> vivid red -> light pastel red
+    fillFrame(pixels, makeBigEndianRgb565(235, 235, 235));
+    for (int y = 40; y < 70; ++y) {
+        const uint8_t r = static_cast<uint8_t>(75 + (y - 40) * 5);
+        const uint8_t gb = static_cast<uint8_t>(20 + (y - 40) * 4);
+        drawRect(pixels, 65, y, 30, 1, makeBigEndianRgb565(r, gb, gb));
+    }
+    camera_fb_t fbR{reinterpret_cast<uint8_t*>(pixels.data()), pixels.size() * sizeof(uint16_t), W, H, PIXFORMAT_RGB565};
+    BlockDetection resR = detector.detect(&fbR);
+    TEST_ASSERT_TRUE(resR.found);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(BlockColor::RED), static_cast<uint8_t>(resR.color));
+    TEST_ASSERT_EQUAL_UINT16(900, resR.area);
+
+    // 2) Green gradient including dark shade and light green
+    fillFrame(pixels, makeBigEndianRgb565(235, 235, 235));
+    for (int y = 40; y < 70; ++y) {
+        const uint8_t g = static_cast<uint8_t>(65 + (y - 40) * 5);
+        const uint8_t rb = static_cast<uint8_t>(20 + (y - 40) * 3);
+        drawRect(pixels, 65, y, 30, 1, makeBigEndianRgb565(rb, g, rb + 5));
+    }
+    camera_fb_t fbG{reinterpret_cast<uint8_t*>(pixels.data()), pixels.size() * sizeof(uint16_t), W, H, PIXFORMAT_RGB565};
+    BlockDetection resG = detector.detect(&fbG);
+    TEST_ASSERT_TRUE(resG.found);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(BlockColor::GREEN), static_cast<uint8_t>(resG.color));
+    TEST_ASSERT_EQUAL_UINT16(900, resG.area);
+
+    // 3) Blue gradient including dark navy and sky blue
+    fillFrame(pixels, makeBigEndianRgb565(235, 235, 235));
+    for (int y = 40; y < 70; ++y) {
+        const uint8_t b = static_cast<uint8_t>(65 + (y - 40) * 5);
+        const uint8_t r = static_cast<uint8_t>(18 + (y - 40) * 3);
+        const uint8_t g = static_cast<uint8_t>(24 + (y - 40) * 3);
+        drawRect(pixels, 65, y, 30, 1, makeBigEndianRgb565(r, g, b));
+    }
+    camera_fb_t fbB{reinterpret_cast<uint8_t*>(pixels.data()), pixels.size() * sizeof(uint16_t), W, H, PIXFORMAT_RGB565};
+    BlockDetection resB = detector.detect(&fbB);
+    TEST_ASSERT_TRUE(resB.found);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(BlockColor::BLUE), static_cast<uint8_t>(resB.color));
+    TEST_ASSERT_EQUAL_UINT16(900, resB.area);
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_white_floor_returns_none);
     RUN_TEST(test_red_cube_right_of_center);
     RUN_TEST(test_dim_lighting_green_cube_still_detected);
     RUN_TEST(test_skinny_blue_wire_rejected_by_aspect_ratio);
+    RUN_TEST(test_large_red_platform_accepted);
+    RUN_TEST(test_rgb_gradients_detected_across_shades);
     return UNITY_END();
 }

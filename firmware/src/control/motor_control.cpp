@@ -61,6 +61,11 @@ void MotorController::setTargetVelocity(float targetVelRadPerSec)
         positionMode = false;
         integralError = 0.0f;
     }
+    if (targetVelRadPerSec == 0.0f)
+    {
+        stop();
+        return;
+    }
     this->targetVelocityRadPerSec = targetVelRadPerSec;
     previousError = targetVelocityRadPerSec - velocityRadPerSec;
     pidInitialized = true;

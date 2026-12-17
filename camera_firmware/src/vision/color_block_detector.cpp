@@ -36,27 +36,33 @@ BlockDetection ColorBlockDetector::detect(const camera_fb_t* fb) const {
 
             const int sum = r + g + b;
             if (sum < VisionConfig::MIN_RGB_SUM) {
-                continue; // Reject dark shadows
+                continue; // Reject near-black noise
             }
 
             const int maxC = std::max({r, g, b});
             const int minC = std::min({r, g, b});
-            if ((maxC - minC) < VisionConfig::MIN_CHROMA) {
-                continue; // Reject low-saturation matte white mat
+            const int chroma = maxC - minC;
+            if (chroma < VisionConfig::MIN_CHROMA ||
+                (chroma * 100) < (VisionConfig::MIN_REL_CHROMA_PCT * sum)) {
+                continue; // Reject low-saturation white/gray/warm-white floor across lighting levels
             }
 
-            // Normalized chromaticity cancels out global room brightness changes
-            const float invSum = 1.0f / static_cast<float>(sum);
-            const float nr = static_cast<float>(r) * invSum;
-            const float ng = static_cast<float>(g) * invSum;
-            const float nb = static_cast<float>(b) * invSum;
+            // Second-highest channel: margin = (maxC - secondC) separates true RGB shades/gradients from neutrals
+            const int secondC = sum - maxC - minC;
+            const int margin100 = (maxC - secondC) * 100;
 
             uint8_t bucket = 0;
-            if (nr >= VisionConfig::RED_MIN_R && r > g && r > b) {
+            if (r == maxC &&
+                (r * 100) >= (VisionConfig::RED_MIN_R_PCT * sum) &&
+                margin100 >= (VisionConfig::RED_MIN_MARGIN_PCT * sum)) {
                 bucket = static_cast<uint8_t>(BlockColor::RED);
-            } else if (ng >= VisionConfig::GREEN_MIN_G && g > r && g > b) {
+            } else if (g == maxC &&
+                       (g * 100) >= (VisionConfig::GREEN_MIN_G_PCT * sum) &&
+                       margin100 >= (VisionConfig::GREEN_MIN_MARGIN_PCT * sum)) {
                 bucket = static_cast<uint8_t>(BlockColor::GREEN);
-            } else if (nb >= VisionConfig::BLUE_MIN_B && b > r && b > g) {
+            } else if (b == maxC &&
+                       (b * 100) >= (VisionConfig::BLUE_MIN_B_PCT * sum) &&
+                       margin100 >= (VisionConfig::BLUE_MIN_MARGIN_PCT * sum)) {
                 bucket = static_cast<uint8_t>(BlockColor::BLUE);
             }
 

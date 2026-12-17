@@ -36,6 +36,7 @@ main{display:grid;grid-template-columns:537fr 362fr 702fr;gap:1.1vw;padding:1.2d
 .pb{flex:1;min-height:0;display:flex;flex-direction:column;padding:1.6dvh 2dvh;gap:1.2dvh}
 hr{border:0;border-top:1px solid var(--ln);margin:0;width:100%;flex:none}
 .lock{opacity:.4;pointer-events:none}
+.lock #dpStop{pointer-events:auto;opacity:1}
 button{font:inherit;color:var(--tx);background:var(--bt);border:1px solid var(--bl);border-radius:1.6dvh;min-height:40px;padding:0 1dvh;cursor:pointer;touch-action:manipulation}
 button:active{background:#212c42}button:disabled{opacity:.4}
 :focus-visible{outline:2px solid var(--ac);outline-offset:2px}
@@ -49,6 +50,8 @@ button:active{background:#212c42}button:disabled{opacity:.4}
 .chbar{display:flex;align-items:center;gap:1.2dvh;flex:none}
 .chseg button{padding:.5dvh 1.2dvh;font-size:clamp(10px,1.9dvh,14px)}
 .chduty{flex:1;gap:.8dvh;min-width:0}.chduty .lab{width:auto;font-size:clamp(10px,1.9dvh,15px)}.chduty .val{width:4.4ch;font-size:clamp(10px,2dvh,16px)}
+.chstop{min-height:0;height:4.4dvh;min-width:7.5dvh;padding:0 1.4dvh;background:#451721;border-color:var(--rd);font-weight:800;font-size:clamp(10px,2dvh,14px);flex:none}
+.chstop:active{background:#6d2232}
 .chspd{gap:.8dvh;min-width:0;flex:none}.chspd .lab{width:auto;font-size:clamp(10px,1.9dvh,15px)}.chspd .val{width:auto;min-width:9ch;font-size:clamp(10px,2dvh,16px)}
 .jw{flex:1.55;min-height:0;display:flex;justify-content:center;align-items:center}
 .pad{position:relative;height:100%;max-width:100%;aspect-ratio:1;border-radius:50%;border:2px solid #2b3650;background:radial-gradient(circle,#141c2c 38%,#0f1523 62%,#121a29);touch-action:none;box-shadow:inset 0 0 3dvh #0006}
@@ -143,8 +146,9 @@ button:active{background:#212c42}button:disabled{opacity:.4}
   <div class="chbar">
    <div class="seg chseg"><button id="cStick" class="sel" type="button">Stick</button><button id="cPad" type="button">Buttons</button></div>
    <div class="r chduty" id="gDuty"><span class="lab">Duty</span><div class="sl"><input id="dS" type="range" min="10" max="100" step="5" value="10" aria-label="DC motor max duty limit"></div><span class="val" id="dV">10%</span></div>
+   <button id="chStop" class="chstop" type="button" aria-label="Stop chassis motors">STOP</button>
   </div>
-  <div class="r chspd" id="gSpd"><span class="lab">Speed</span><div class="sl"><input id="spS" type="range" min="10" max="100" step="5" value="100" aria-label="Chassis drive speed limit"></div><span class="val" id="spV">100% (0.50m/s)</span></div>
+  <div class="r chspd" id="gSpd"><span class="lab">Speed</span><div class="sl"><input id="spS" type="range" min="10" max="100" step="5" value="100" aria-label="Chassis drive speed limit"></div><span class="val" id="spV">100% (0.59m/s)</span></div>
   <div class="jw" id="gDrive">
    <div class="pad" id="js" aria-label="Drive joystick"><i class="rail"></i><em class="strtag">STRAIGHT</em><s style="top:5%;left:50%;transform:translateX(-50%)">↑</s><s style="bottom:5%;left:50%;transform:translateX(-50%)">↓</s><s style="left:5%;top:50%;transform:translateY(-50%)">←</s><s style="right:5%;top:50%;transform:translateY(-50%)">→</s><div class="knob" id="kn"></div></div>
    <div class="dpad" id="dp" aria-label="Directional drive buttons">
@@ -189,9 +193,9 @@ button:active{background:#212c42}button:disabled{opacity:.4}
 const CFG={
   poll:{ms:250,timeoutMs:600,failLimit:3}, sendMs:100, estopHoldMs:600,
   api:{status:'/api/status',gripper:'/api/gripper/width',armShoulderElbow:'/api/arm/joint',armX:'/api/arm/horizontal',armZ:'/api/arm/vertical',
-       armBase:'/api/arm/base',preset:'/api/arm/preset',drive:'/api/chassis/drive',rotate:'/api/chassis/rotate',duty:'/api/chassis/duty',auto:'/api/auto/start',estop:'/api/estop',reset:'/api/estop/reset'},
+       armBase:'/api/arm/base',preset:'/api/arm/preset',drive:'/api/chassis/drive',chStop:'/api/chassis/stop',rotate:'/api/chassis/rotate',duty:'/api/chassis/duty',auto:'/api/auto/start',estop:'/api/estop',reset:'/api/estop/reset'},
   // All values below are illustrative frontend defaults, NOT hardware specs. The robot validates and enforces its own limits.
-  chassis:{maxLinearMps:0.5,maxRotDps:90,deadzone:0.08,straightSnapRatio:0.28,straightSnapMin:0.16,referenceHeading:0},   // joystick output is scaled to m/s before sending
+  chassis:{maxLinearMps:0.59,maxRotDps:150,deadzone:0.08,straightSnapRatio:0.28,straightSnapMin:0.16,referenceHeading:0},   // joystick output is scaled to m/s before sending
   gripper:{min:46,max:72,step:0.5,speedMmps:20},                          // fallback; /api/status values win
   arm:{shoulderH:153,radialOff:10,L1:150,L2:130,elbowUp:true,elbowAbs:true,tool:{dx:66,dz:0},                  // mm
        shoulder:{min:-5,max:85,offset:0,speed:40},                          // deg, deg/s; offset = drawn angle minus joint angle
@@ -216,7 +220,7 @@ const sim={bat:84,mode:'manual',hdg:0,hdgT:0,rotating:false,duty:100,grip:{w:42,
  arm:{sh:45,el:-25,base:0,tsh:45,tel:-25,tbase:0,pend:false,rot:false,lim:{h:[2,597],r:[165,495]}}};
 function simCmd(u,p){const a=sim.arm,n=k=>+p[k],C=CFG.api;
  if(u==C.estop)sim.mode='estop';else if(u==C.reset)sim.mode='manual';else if(u==C.auto)sim.mode='auto';
- else if(u==C.gripper)sim.grip.t=n('mm');else if(u==C.rotate)sim.hdgT=n('deg');else if(u==C.duty)sim.duty=n('max');
+ else if(u==C.gripper)sim.grip.t=n('mm');else if(u==C.rotate)sim.hdgT=n('deg');else if(u==C.chStop){sim.hdgT=sim.hdg;sim.rotating=false}else if(u==C.duty)sim.duty=n('max');
  else if(u==C.armShoulderElbow){a.tsh=n('sh');a.tel=n('el')}else if(u==C.armBase){a.tbase=n('deg')}
  else if(u==C.preset){const q=A.presets[n('i')].pose;a.tsh=q.sh;a.tel=q.el;a.tbase=q.base}
  else if(u==C.armX||u==C.armZ){const t=fk(a.tsh,a.tel)[2],q=ik(u==C.armX?n('x'):t[0],u==C.armZ?n('z'):t[1]);if(q){a.tsh=q.sh;a.tel=q.el}}}
@@ -225,9 +229,11 @@ setInterval(()=>{const a=sim.arm,st=(c,t,v)=>c+clamp(t-c,-v,v);a.sh=st(a.sh,a.ts
  a.rot=Math.abs(a.base-a.tbase)>.5;a.base=st(a.base,a.tbase,6)},100);
 
 /* ---- network: every call has a timeout; status polling doubles as the link watchdog ---- */
-async function api(url,p,get){
+let drvAbort=null,drvBusy=false;
+async function api(url,p,get,extSig){
   if(DEMO){simCmd(url,p||{});return{ok:true,json:{}}}
   const c=new AbortController(),t=setTimeout(()=>c.abort(),CFG.poll.timeoutMs);
+  if(extSig)extSig.addEventListener('abort',()=>c.abort(),{once:true});
   try{const r=await fetch(url+(p?'?'+new URLSearchParams(p):''),{method:get?'GET':'POST',signal:c.signal});
     let j={};try{j=await r.json()}catch(e){}return{ok:r.ok,json:j}}catch(e){return{ok:false,json:{}}}finally{clearTimeout(t)}}
 const ops={ch:{},gr:{},ar:{}};let preset=null,lost=false,needsAck=false;
@@ -280,8 +286,18 @@ const dB=makeDial($('#dB'),{signed:true,min:Math.min(A.base.min*A.base.dialSign,
 document.querySelectorAll('[data-h]').forEach(b=>b.onclick=()=>{const d=+b.dataset.h;hdgT=d===0?CFG.chassis.referenceHeading:mod((S?.hdg??0)+d);cmd(CFG.api.rotate,{deg:hdgT,rate:(CFG.chassis.maxRotDps*spdScale()).toFixed(1)},'ch')});   // 0° = reference heading, others are relative turns
 
 /* ---- Chassis: joystick with straight-line snap + 4-way D-Pad + DC duty & speed limit ---- */
-const sendDrive=()=>{const k=spdScale();return cmd(CFG.api.drive,{v:(drv.vy*CFG.chassis.maxLinearMps*k).toFixed(3),w:(-drv.vx*CFG.chassis.maxRotDps*D*k).toFixed(3)},null,true)};   // forward/back + differential-drive steering, streamed 10x/s
-function releaseDrive(){jsOn=false;drv={vx:0,vy:0};$('#kn').style.transform='';$('#js').classList.remove('str');document.querySelectorAll('#dp button').forEach(b=>b.classList.remove('act'));sendDrive()}
+let stopT=null;
+async function sendDrive(){
+  if(drvBusy)return true;
+  drvBusy=true;drvAbort=new AbortController();
+  const k=spdScale(),r=await api(CFG.api.drive,{v:(drv.vy*CFG.chassis.maxLinearMps*k).toFixed(3),w:(-drv.vx*CFG.chassis.maxRotDps*D*k).toFixed(3)},false,drvAbort.signal);
+  drvBusy=false;drvAbort=null;return r.ok}
+function stopChassisNow(){
+  clearTimeout(stopT);
+  if(drvAbort){drvAbort.abort();drvAbort=null;drvBusy=false}
+  api(CFG.api.chStop,{});
+  stopT=setTimeout(()=>{if(!jsOn)api(CFG.api.chStop,{})},90)}
+function releaseDrive(){jsOn=false;drv={vx:0,vy:0};$('#kn').style.transform='';$('#js').classList.remove('str');document.querySelectorAll('#dp button').forEach(b=>b.classList.remove('act'));stopChassisNow()}
 function setDrvMode(m){if(drvMode===m)return;if(jsOn)releaseDrive();drvMode=m;$('#cStick').classList.toggle('sel',m==='stick');$('#cPad').classList.toggle('sel',m==='pad');$('#js').style.display=m==='stick'?'':'none';$('#dp').style.display=m==='pad'?'grid':'none';render()}
 $('#cStick').onclick=()=>setDrvMode('stick');$('#cPad').onclick=()=>setDrvMode('pad');
 slider('dS',v=>cmd(CFG.api.duty,{max:v},'ch'));
@@ -292,23 +308,24 @@ slider('spS',()=>{if(jsOn)sendDrive()});
   js.classList.toggle('str',snap);
   if(snap){const sy=Math.sign(y)*m;drv.vx=0;drv.vy=sy;kn.style.transform=`translate(0px,${-sy*R}px)`}
   else{drv.vx=dz?0:x;drv.vy=dz?0:y;kn.style.transform=`translate(${x*R}px,${-y*R}px)`}};
- js.addEventListener('pointerdown',e=>{jsOn=true;js.setPointerCapture(e.pointerId);mv(e);render()});js.addEventListener('pointermove',e=>jsOn&&mv(e));
- const end=()=>{if(jsOn){releaseDrive();render()}};js.addEventListener('pointerup',end);js.addEventListener('pointercancel',end);
+ js.addEventListener('pointerdown',e=>{clearTimeout(stopT);jsOn=true;js.setPointerCapture(e.pointerId);mv(e);sendDrive();render()});js.addEventListener('pointermove',e=>jsOn&&mv(e));
+ const end=()=>{if(jsOn){releaseDrive();render()}};['pointerup','pointercancel','lostpointercapture'].forEach(k=>js.addEventListener(k,end));
  dp.querySelectorAll('[data-vx]').forEach(b=>{const vx=+b.dataset.vx,vy=+b.dataset.vy;
-  b.addEventListener('pointerdown',e=>{e.preventDefault();b.setPointerCapture(e.pointerId);jsOn=true;drv={vx,vy};b.classList.add('act');sendDrive();render()});
+  b.addEventListener('pointerdown',e=>{e.preventDefault();b.setPointerCapture(e.pointerId);clearTimeout(stopT);jsOn=true;drv={vx,vy};b.classList.add('act');sendDrive();render()});
   const up=()=>{if(jsOn){releaseDrive();render()}};['pointerup','pointercancel','lostpointercapture'].forEach(k=>b.addEventListener(k,up))});
- $('#dpStop').onclick=()=>{releaseDrive();render()};
- setInterval(()=>{if(jsOn&&(online||DEMO))sendDrive()},CFG.sendMs)})();
+ const hardStop=()=>{hdgT=null;releaseDrive();render()};
+ $('#dpStop').onclick=hardStop;$('#chStop').onclick=hardStop;
+ setInterval(()=>{if(jsOn&&(drv.vx!==0||drv.vy!==0)&&(online||DEMO))sendDrive()},CFG.sendMs)})();
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&jsOn)releaseDrive()});
 
-/* ---- guarded E-STOP / RESET: must be HELD ---- */
+/* ---- E-STOP: instant on tap; RESET requires hold ---- */
 const es=$('#estop');let eT;
-const eStart=()=>{if(!online&&!DEMO)return;es.classList.add('hold');eT=setTimeout(()=>{es.classList.remove('hold');cmd(S?.mode==='estop'?CFG.api.reset:CFG.api.estop,{})},CFG.estopHoldMs)};
+const eStart=()=>{if(S?.mode!=='estop'){hdgT=null;releaseDrive();cmd(CFG.api.estop,{});return}if(!online&&!DEMO)return;es.classList.add('hold');eT=setTimeout(()=>{es.classList.remove('hold');cmd(CFG.api.reset,{})},CFG.estopHoldMs)};
 const eEnd=()=>{clearTimeout(eT);es.classList.remove('hold')};
 es.addEventListener('pointerdown',eStart);['pointerup','pointerleave','pointercancel','blur'].forEach(k=>es.addEventListener(k,eEnd));
 es.addEventListener('keydown',e=>{if((e.key==' '||e.key=='Enter')&&!e.repeat)eStart()});es.addEventListener('keyup',eEnd);
 $('#start').onclick=()=>cmd(CFG.api.auto,{},'ch');
-$('#cmStop').onclick=()=>cmd(CFG.api.estop,{});
+$('#cmStop').onclick=()=>{hdgT=null;if(jsOn)releaseDrive();cmd(CFG.api.estop,{})};
 
 /* ---- Gripper ---- */
 slider('gS',v=>cmd(CFG.api.gripper,{mm:v,speed:CFG.gripper.speedMmps},'gr'));

@@ -1,18 +1,16 @@
 
 
 #include <Arduino.h>
+#include "pin_definitions.hpp"
 #include "../drivers/dc_motor/dc_motor_driver.hpp"
 
 // ---- WIRING (MDD10A, channel 1) ----
-// PWM_PIN   -> PWM1
-// DIR_A_PIN -> DIR1
-// DIR_B_PIN -> NOT CONNECTED (the MDD10A has one direction input; the driver ignores it)
-// ENC_A/B   -> encoder channels A and B (3.3V and GND from the ESP32)
-constexpr uint8_t PWM_PIN   = 25;
-constexpr uint8_t DIR_A_PIN = 26;
-constexpr uint8_t DIR_B_PIN = 255;   // unused: the MDD10A channel has only DIR1
-constexpr uint8_t ENC_A_PIN = 36;   // input-only, no internal pull-up
-constexpr uint8_t ENC_B_PIN = 39;   // input-only, no internal pull-up
+// Configured from Pins::LEFT_SIDE in include/pin_definitions.hpp
+constexpr uint8_t PWM_PIN   = Pins::LEFT_SIDE.pwm;
+constexpr uint8_t DIR_A_PIN = Pins::LEFT_SIDE.dirA;
+constexpr uint8_t DIR_B_PIN = Pins::LEFT_SIDE.dirB;   // unused (255): the MDD10A channel has only DIR1
+constexpr uint8_t ENC_A_PIN = Pins::LEFT_SIDE.encA;   // input-only, no internal pull-up
+constexpr uint8_t ENC_B_PIN = Pins::LEFT_SIDE.encB;   // input-only, no internal pull-up
 // ------------------------------------
 
 MotorDriver motor(PWM_PIN, DIR_A_PIN, DIR_B_PIN, ENC_A_PIN, ENC_B_PIN);

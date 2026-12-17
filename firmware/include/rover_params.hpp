@@ -11,13 +11,13 @@ namespace RoverParams
     constexpr float ENCODER_TICKS_PER_WHEEL_REV = 1500;
 
     // --- Default Velocity PID Gains ---
-    constexpr float DEFAULT_KP = 0.5f;
-    constexpr float DEFAULT_KI = 0.0f;
+    constexpr float DEFAULT_KP = 5.0f;
+    constexpr float DEFAULT_KI = 2.0f;
     constexpr float DEFAULT_KD = 0.0f;
-    constexpr float MAX_INTEGRAL = 0.0f;
+    constexpr float MAX_INTEGRAL = 25.0f;
     constexpr float DEFAULT_MAX_DUTY_PERCENT = 10.0f;
     constexpr float MAX_WHEEL_RAD_PER_SEC = 19.89f;
-    constexpr float CHASSIS_HEADING_KP = 1.5f;
+    constexpr float CHASSIS_HEADING_KP = 4.0f;
     constexpr float CHASSIS_HEADING_TOLERANCE_DEG = 2.0f;
 
 

@@ -16,6 +16,7 @@
 //   POST /api/arm/vertical?z=N      height in mm, reach is kept
 //   POST /api/arm/preset?i=N        preset index
 //   POST /api/chassis/drive?v=MPS&w=RADPS     differential-drive velocity
+//   POST /api/chassis/stop                    immediate brake + cancel active heading rotation
 //   POST /api/chassis/rotate?deg=D&rate=DEGPS absolute heading target
 //   POST /api/chassis/duty?max=PCT            DC motor PWM duty limit [0..100]
 //   POST /api/estop , /api/estop/reset      software stop latch. NOT a substitute for the physical e-stop.
@@ -34,6 +35,7 @@ class WifiServer
         using ArmPresetFn     = std::function<ApiResult(int)>;
         using ArmStatusFn     = std::function<ArmTelemetry(bool withLimits)>;
         using ChassisDriveFn  = std::function<ApiResult(float linearMps, float angularRadPerSec)>;
+        using ChassisStopFn   = std::function<ApiResult()>;
         using ChassisRotateFn = std::function<ApiResult(float headingDeg, float maxRateDegPerSec)>;
         using ChassisDutyFn   = std::function<ApiResult(float maxDutyPercent)>;
         using ChassisStatusFn = std::function<ChassisTelemetry()>;
@@ -58,6 +60,7 @@ class WifiServer
         void onArmPreset(ArmPresetFn fn)         { armPreset = std::move(fn); }
         void onArmStatus(ArmStatusFn fn)         { armStatus = std::move(fn); }
         void onChassisDrive(ChassisDriveFn fn)  { chassisDrive = std::move(fn); }
+        void onChassisStop(ChassisStopFn fn)    { chassisStop = std::move(fn); }
         void onChassisRotate(ChassisRotateFn fn){ chassisRotate = std::move(fn); }
         void onChassisDuty(ChassisDutyFn fn)    { chassisDuty = std::move(fn); }
         void onChassisStatus(ChassisStatusFn fn){ chassisStatus = std::move(fn); }
@@ -76,6 +79,7 @@ class WifiServer
         ArmPresetFn     armPreset;
         ArmStatusFn     armStatus;
         ChassisDriveFn  chassisDrive;
+        ChassisStopFn   chassisStop;
         ChassisRotateFn chassisRotate;
         ChassisDutyFn   chassisDuty;
         ChassisStatusFn chassisStatus;
@@ -95,6 +99,7 @@ class WifiServer
         void handleArmVertical();
         void handleArmPreset();
         void handleChassisDrive();
+        void handleChassisStop();
         void handleChassisRotate();
         void handleChassisDuty();
         void handleAutoStart();

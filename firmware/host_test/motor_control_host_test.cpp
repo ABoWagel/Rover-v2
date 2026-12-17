@@ -87,6 +87,17 @@ int main()
     CHECK(g_ledcDuty[LEDC_CHANNEL_0] == 0,
           "stop remains latched until a new target");
 
+    // Integral windup must be cleared immediately when releasing velocity target to 0
+    motor.setPIDGains(5.0f, 2.0f, 0.0f, 25.0f);
+    motor.setTargetVelocity(10.0f);
+    for (int i = 0; i < 10; ++i) motor.update(0.1f);
+    CHECK(g_ledcDuty[LEDC_CHANNEL_0] > 0,
+          "motor drives while target velocity is non-zero");
+    motor.setTargetVelocity(0.0f);
+    for (int i = 0; i < 5; ++i) motor.update(0.1f);
+    CHECK(g_ledcDuty[LEDC_CHANNEL_0] == 0,
+          "zero velocity command clears integral error and brakes immediately");
+
     motor.update(0.0f);
     CHECK(g_ledcDuty[LEDC_CHANNEL_0] == 0,
           "invalid timestep brakes the motor");

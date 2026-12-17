@@ -67,6 +67,7 @@ struct Rig
         web.onArmPreset    ([this](int i)   { return ArmApi::preset(arm, i); });
         web.onArmStatus    ([this](bool l)  { return ArmApi::telemetry(arm, l); });
         web.onChassisDrive ([this](float v, float w) { chassisV = v; chassisW = w; return ApiResult{}; });
+        web.onChassisStop  ([this]() { chassisV = chassisW = 0; chassisRotating = false; return ApiResult{}; });
         web.onChassisRotate([this](float deg, float) { chassisTarget = deg; chassisRotating = true; return ApiResult{}; });
         web.onChassisDuty  ([this](float d) { chassisDuty = d; return ApiResult{}; });
         web.onChassisStatus([this]() -> ChassisTelemetry { return {true, chassisHeading, chassisTarget, chassisRotating, chassisDuty}; });
@@ -134,6 +135,8 @@ static void test_chassis_endpoints()
     CHECK(r.last == 200 && std::fabs(r.chassisV - 0.25f) < 0.001f && std::fabs(r.chassisW + 0.5f) < 0.001f, "drive callback receives SI velocities");
     b = r.post("/api/chassis/rotate", {{"deg", "90"}, {"rate", "45"}});
     CHECK(r.last == 200 && std::fabs(r.chassisTarget - 90) < 0.001f, "rotate callback receives heading target");
+    b = r.post("/api/chassis/stop");
+    CHECK(r.last == 200 && r.chassisV == 0 && r.chassisW == 0 && !r.chassisRotating, "stop callback cancels drive and rotation");
     b = r.post("/api/chassis/duty", {{"max", "40"}});
     CHECK(r.last == 200 && std::fabs(r.chassisDuty - 40.0f) < 0.001f, "duty callback updates max duty");
     std::string dst = r.get("/api/status");

@@ -31,6 +31,13 @@ void Chassis::setMaxDutyCycle(float maxDutyPercent)
 
 void Chassis::setVelocity(float linearMps, float angularRadPerSec)
 {
+    if (linearMps == 0.0f && angularRadPerSec == 0.0f)
+    {
+        stop();
+        timeSinceCommand = 0.0f;
+        return;
+    }
+
     // Differential drive inverse kinematics (wheel linear speeds, m/s)
     const float halfTrack = trackWidthMeters * 0.5f;
     float vLeft  = linearMps - angularRadPerSec * halfTrack;
@@ -57,8 +64,7 @@ void Chassis::setVelocity(float linearMps, float angularRadPerSec)
 
 void Chassis::stopWheels()
 {
-    left.setTargetVelocity(0.0f);
-    right.setTargetVelocity(0.0f);
+    stop();
 }
 
 void Chassis::stop()

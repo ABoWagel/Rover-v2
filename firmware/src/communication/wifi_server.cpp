@@ -34,6 +34,7 @@ void WifiServer::registerRoutes()
     server.on("/api/chassis/rotate",    HTTP_POST, [this]() { handleChassisRotate(); });
     server.on("/api/chassis/duty",      HTTP_POST, [this]() { handleChassisDuty(); });
     server.on("/api/auto/start",        HTTP_POST, [this]() { handleAutoStart(); });
+    server.on("/api/auto/planb",        HTTP_POST, [this]() { handleAutoPlanBStart(); });
     server.onNotFound([this]() { sendError(404, "NOT_FOUND"); });
 }
 
@@ -106,7 +107,7 @@ void WifiServer::handleStatus()
         s.hasArm = s.arm.valid;
     }
 
-    char buf[896];
+    char buf[1024];
     if (buildStatusJson(buf, sizeof(buf), s) < 0) { sendError(500, "STATUS_TOO_LARGE"); return; }
     server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json", buf);
@@ -239,9 +240,30 @@ void WifiServer::handleChassisDuty()
 // ---------------------------------------------------------------------------------------------
 void WifiServer::handleAutoStart()
 {
+    if (server.hasArg("mode"))
+    {
+        const String m = server.arg("mode");
+        if (std::strcmp(m.c_str(), "planb") == 0 || std::strcmp(m.c_str(), "color") == 0)
+        {
+            handleAutoPlanBStart();
+            return;
+        }
+        if (std::strcmp(m.c_str(), "full") != 0)
+        {
+            sendError(400, "INVALID_ARGUMENT");
+            return;
+        }
+    }
     if (!autoStart) { sendError(501, "CHASSIS_NOT_IMPLEMENTED"); return; }
     if (!motionAllowed()) return;
     sendResult(autoStart());
+}
+
+void WifiServer::handleAutoPlanBStart()
+{
+    if (!autoPlanBStart) { sendError(501, "CHASSIS_NOT_IMPLEMENTED"); return; }
+    if (!motionAllowed()) return;
+    sendResult(autoPlanBStart());
 }
 
 void WifiServer::handleEstop(bool latch)

@@ -158,16 +158,30 @@ static void test_chassis_endpoints()
     r.post("/api/estop/reset");
 
     char buf[640];
-    StatusSnapshot autoS; autoS.autoMode = true; autoS.blockColor = "RED"; autoS.showColorModal = true; autoS.autoSpot = 2; autoS.autoState = "SPOT_SETTLE"; autoS.blockDistanceMm = 240.0f; autoS.ultrasonicMm = 310.0f;
+    StatusSnapshot autoS; autoS.autoMode = true; autoS.autoRunKind = 1; autoS.blockColor = "RED"; autoS.showColorModal = true; autoS.autoSpot = 2; autoS.autoState = "SPOT_SETTLE";
+    autoS.spotColors[0] = "GREEN"; autoS.spotColors[1] = "RED"; autoS.spotColors[2] = "BLUE";
+    autoS.blockDistanceMm = 240.0f; autoS.ultrasonicMm = 310.0f;
     buildStatusJson(buf, sizeof(buf), autoS);
-    CHECK(has(buf, "\"mode\":\"auto\"") && has(buf, "\"color\":\"RED\"") && has(buf, "\"modal\":true") && has(buf, "\"spot\":2"), "auto status JSON includes modal color");
+    CHECK(has(buf, "\"mode\":\"auto\"") && has(buf, "\"autoKind\":\"planb\"") && has(buf, "\"color\":\"RED\"") &&
+          has(buf, "\"modal\":true") && has(buf, "\"spot\":2") && has(buf, "\"spots\":[\"GREEN\",\"RED\",\"BLUE\"]"),
+          "auto status JSON includes modal color and 3-spot colors");
 
     r.web.onAutoStart([]() { return ApiResult{}; });
+    r.web.onAutoPlanBStart([]() { return ApiResult{}; });
     b = r.post("/api/auto/start");
     CHECK(r.last == 200 && has(b, "\"ok\":true"), "auto start works when callback is installed");
+    b = r.post("/api/auto/start", {{"mode", "planb"}});
+    CHECK(r.last == 200 && has(b, "\"ok\":true"), "auto start mode=planb routes to Plan B callback");
+    b = r.post("/api/auto/planb");
+    CHECK(r.last == 200 && has(b, "\"ok\":true"), "auto planb alias route works");
+    b = r.post("/api/auto/start", {{"mode", "bogus"}});
+    CHECK(r.last == 400 && has(b, "INVALID_ARGUMENT"), "invalid auto mode rejected");
     r.web.onAutoStart(nullptr);
+    r.web.onAutoPlanBStart(nullptr);
     b = r.post("/api/auto/start");
     CHECK(r.last == 501, "auto start falls back to 501 when unset");
+    b = r.post("/api/auto/planb");
+    CHECK(r.last == 501, "auto planb falls back to 501 when unset");
 }
 
 static void test_joint_endpoint()

@@ -43,10 +43,12 @@ struct StatusSnapshot
 {
     bool             estop      = false;
     bool             autoMode   = false;
+    uint8_t          autoRunKind = 0;        // 0 = Full Autonomous, 1 = Color Scan (Plan B)
     const char*      autoState  = nullptr;
     const char*      blockColor = nullptr;   // "RED", "GREEN", "BLUE", or nullptr
     bool             showColorModal = false;
     uint8_t          autoSpot   = 0;
+    const char*      spotColors[3] = { nullptr, nullptr, nullptr };
     float            blockDistanceMm = NAN;
     float            ultrasonicMm    = NAN;
     ChassisTelemetry chassis{};

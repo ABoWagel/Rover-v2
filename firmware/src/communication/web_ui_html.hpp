@@ -93,13 +93,20 @@ button:active{background:#212c42}button:disabled{opacity:.4}
 #rot{position:fixed;inset:0;background:var(--bg);z-index:9;display:none;align-items:center;justify-content:center;font-size:18px;text-align:center;padding:20px}
 @media (orientation:portrait){#rot{display:flex}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
-.ph .hb{height:5dvh;min-height:30px;min-width:0;padding:0 1.3dvh;font-size:clamp(10px,2dvh,15px)}
+.ph .hb{height:5dvh;min-height:30px;min-width:0;padding:0 1dvh;font-size:clamp(9px,1.8dvh,14px);white-space:nowrap}
+.hb.auto{background:#0e3b33;border-color:var(--ac);color:#bff7e8}
+.hb.planb{background:#2d220a;border-color:var(--tg);color:#ffe2a8}
 .stop.act{background:var(--rd);color:#fff}
 #ban{cursor:pointer}
 .pres .exec{border-color:var(--ac);box-shadow:0 0 0 1px var(--ac);background:#0e2a2a}.pres .done{border-color:var(--ac);background:#0e3b33}.pres .fail{border-color:var(--rd);background:#40111a}
 .bad .val{color:var(--rd)}
-.stat{margin:0 2dvh 1.8dvh;padding-top:1.6dvh;border-top:1px solid var(--ln);display:flex;flex-direction:column;gap:1.1dvh}
+.stat{margin:0 2dvh 1.8dvh;padding-top:1.2dvh;border-top:1px solid var(--ln);display:flex;flex-direction:column;gap:.9dvh}
 .stat #mode{align-self:flex-start}
+.spots{display:grid;grid-template-columns:repeat(3,1fr);gap:.6dvh}
+.spb{display:flex;align-items:center;justify-content:center;gap:.3dvh;padding:.45dvh .4dvh;border-radius:1dvh;border:1px solid var(--bl);background:#0c121d;color:var(--mu);font-size:clamp(9px,1.8dvh,13px);font-weight:800}
+.spb.red{background:#9e162a;border-color:#ff6b7d;color:#fff}
+.spb.green{background:#12703a;border-color:#34d399;color:#fff}
+.spb.blue{background:#164ea8;border-color:#60a5fa;color:#fff}
 .sens{font-size:clamp(10px,1.9dvh,14px);color:var(--mu);font-variant-numeric:tabular-nums}
 #cmod{position:fixed;inset:0;z-index:8;display:none;flex-direction:column;align-items:center;justify-content:center;gap:2.4dvh;padding:4dvh;text-align:center}
 #cmod.red{background:radial-gradient(circle at 50% 40%,#e61938,#8c0b1e)}
@@ -108,7 +115,9 @@ button:active{background:#212c42}button:disabled{opacity:.4}
 #cmod .ctag{font-size:clamp(14px,3dvh,24px);font-weight:700;letter-spacing:2px;opacity:.9;text-transform:uppercase}
 #cmod .cword{font-size:clamp(64px,20dvh,180px);font-weight:900;letter-spacing:6px;line-height:1;text-shadow:0 8px 32px #0006}
 #cmod .csub{font-size:clamp(13px,2.6dvh,20px);font-weight:600;opacity:.92}
-#cmod .cstop{position:relative;z-index:10;margin-top:2dvh;min-width:220px;height:8.4dvh;padding:0 4dvh;background:#14070aee;border:2px solid #fff;border-radius:99px;color:#fff;font-size:clamp(16px,3.2dvh,26px);font-weight:900;letter-spacing:1.2px;box-shadow:0 8px 28px #0008}
+#cmod .cspots{display:flex;gap:1.6dvh;flex-wrap:wrap;justify-content:center}
+#cmod .cspots .spb{padding:.7dvh 1.8dvh;font-size:clamp(12px,2.4dvh,18px);border-radius:99px;background:#00000055}
+#cmod .cstop{position:relative;z-index:10;margin-top:1.2dvh;min-width:220px;height:8.4dvh;padding:0 4dvh;background:#14070aee;border:2px solid #fff;border-radius:99px;color:#fff;font-size:clamp(16px,3.2dvh,26px);font-weight:900;letter-spacing:1.2px;box-shadow:0 8px 28px #0008}
 #cmod .cstop:active{background:#ff4d5e}
 .armctl{display:flex;gap:2dvh;align-items:stretch;height:24dvh;flex:none}
 #gArm{flex:1;display:flex;flex-direction:column;justify-content:center;gap:.8dvh}
@@ -117,7 +126,7 @@ button:active{background:#212c42}button:disabled{opacity:.4}
 </head>
 <body>
 <div id="rot">Rotate your phone to landscape</div><div id="ban" role="button" tabindex="0"></div><div id="toast" role="status" aria-live="polite"></div>
-<div id="cmod" role="dialog" aria-modal="true" aria-label="Detected block color"><div class="ctag" id="cmTag">STAGE 2 BLOCK DETECTED</div><div class="cword" id="cmWord">RED</div><div class="csub" id="cmSub"></div><button class="cstop" id="cmStop" type="button">STOP AUTONOMOUS</button></div>
+<div id="cmod" role="dialog" aria-modal="true" aria-label="Detected block color"><div class="ctag" id="cmTag">STAGE 2 BLOCK DETECTED</div><div class="cword" id="cmWord">RED</div><div class="csub" id="cmSub"></div><div class="cspots" id="cmSpots"></div><button class="cstop" id="cmStop" type="button">STOP AUTONOMOUS</button></div>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
 <symbol id="robot" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="11" rx="3.5"/><circle cx="9" cy="13.5" r="1.3"/><circle cx="15" cy="13.5" r="1.3"/><path d="M12 8V5.2M2.5 12v3M21.5 12v3"/><circle cx="12" cy="4" r="1.2"/></symbol>
 <symbol id="car" viewBox="0 0 24 24"><path d="M3 16v-3.5l2-4.5h9l4.5 4.5H21V16"/><circle cx="7" cy="16.5" r="2"/><circle cx="17" cy="16.5" r="2"/></symbol>
@@ -136,7 +145,7 @@ button:active{background:#212c42}button:disabled{opacity:.4}
 </defs></svg>
 
 <main>
-<section class="p" aria-label="Chassis"><div class="ph"><svg class="ic"><use href="#car"/></svg><h2>Chassis</h2><button class="hb" id="start">START</button><button class="hb stop" id="estop" aria-label="Emergency stop, press and hold"><u></u><span>E-STOP</span></button></div>
+<section class="p" aria-label="Chassis"><div class="ph"><svg class="ic"><use href="#car"/></svg><h2>Chassis</h2><button class="hb auto" id="startFull" type="button">Full Auto</button><button class="hb planb" id="startPlanB" type="button">Color Detect</button><button class="hb stop" id="estop" aria-label="Emergency stop, press and hold"><u></u><span>E-STOP</span></button></div>
  <div class="pb">
   <div class="top" id="gRot">
    <div class="dw"><div class="hl" id="hTxt">0°</div><span class="why" id="whyCh" style="text-align:center;min-height:1.2em"></span><div class="dr"><svg class="dial" id="dH" viewBox="-64 -64 128 128" aria-label="Rover heading"></svg></div></div>
@@ -169,6 +178,7 @@ button:active{background:#212c42}button:disabled{opacity:.4}
  <div class="stat">
   <span class="st wait" id="conn"><i class="dot"></i><b>Connecting…</b></span>
   <span class="bat" id="batW"><i class="bi"><u id="bu"></u></i><b id="bat">--%</b></span>
+  <div class="spots" id="spots" aria-label="Stage 2 spot colors"><span class="spb" id="sp1">S1:--</span><span class="spb" id="sp2">S2:--</span><span class="spb" id="sp3">S3:--</span></div>
   <span class="sens" id="sens">US: -- | Cam: --</span>
   <span id="mode"></span>
  </div></section>
@@ -193,7 +203,7 @@ button:active{background:#212c42}button:disabled{opacity:.4}
 const CFG={
   poll:{ms:250,timeoutMs:600,failLimit:3}, sendMs:100, estopHoldMs:600,
   api:{status:'/api/status',gripper:'/api/gripper/width',armShoulderElbow:'/api/arm/joint',armX:'/api/arm/horizontal',armZ:'/api/arm/vertical',
-       armBase:'/api/arm/base',preset:'/api/arm/preset',drive:'/api/chassis/drive',chStop:'/api/chassis/stop',rotate:'/api/chassis/rotate',duty:'/api/chassis/duty',auto:'/api/auto/start',estop:'/api/estop',reset:'/api/estop/reset'},
+       armBase:'/api/arm/base',preset:'/api/arm/preset',drive:'/api/chassis/drive',chStop:'/api/chassis/stop',rotate:'/api/chassis/rotate',duty:'/api/chassis/duty',auto:'/api/auto/start',autoPlanB:'/api/auto/planb',estop:'/api/estop',reset:'/api/estop/reset'},
   // All values below are illustrative frontend defaults, NOT hardware specs. The robot validates and enforces its own limits.
   chassis:{maxLinearMps:0.59,maxRotDps:150,deadzone:0.08,straightSnapRatio:0.28,straightSnapMin:0.16,referenceHeading:0},   // joystick output is scaled to m/s before sending
   gripper:{min:46,max:72,step:0.5,speedMmps:20},                          // fallback; /api/status values win
@@ -216,10 +226,17 @@ A.presets.forEach(p=>{const q=p.pose||ik(p.cart.x,p.cart.z);p.pose=q&&{base:p.ba
 let S=null,online=false,fails=0,mode='joint',drvMode='stick',jsOn=false,drv={vx:0,vy:0},drag={},hdgT=null,baseT=null;
 
 /* ---- demo rover: open this page with #demo to try the UI without hardware ---- */
-const sim={bat:84,mode:'manual',hdg:0,hdgT:0,rotating:false,duty:100,grip:{w:42,t:42,min:0,max:120},
+const sim={bat:84,mode:'manual',autoKind:'full',spot:1,spots:[null,null,null],color:null,modal:false,autoState:'IDLE',hdg:0,hdgT:0,rotating:false,duty:10,grip:{w:42,t:42,min:0,max:120},
  arm:{sh:45,el:-25,base:0,tsh:45,tel:-25,tbase:0,pend:false,rot:false,lim:{h:[2,597],r:[165,495]}}};
+let simAutoT=null;
+function simRunAuto(kind){clearInterval(simAutoT);sim.mode='auto';sim.autoKind=kind;sim.spots=[null,null,null];
+ const seq=kind==='planb'?['RED','GREEN','BLUE']:['GREEN','BLUE','RED'];let step=0;
+ const tick=()=>{sim.spot=step+1;sim.color=seq[step];sim.spots[step]=seq[step];sim.modal=true;sim.autoState='SPOT_SETTLE';
+  if(++step>=seq.length){clearInterval(simAutoT);setTimeout(()=>{sim.modal=false;sim.mode='manual';sim.autoState='COMPLETE'},1400)}};
+ tick();simAutoT=setInterval(tick,1600)}
 function simCmd(u,p){const a=sim.arm,n=k=>+p[k],C=CFG.api;
- if(u==C.estop)sim.mode='estop';else if(u==C.reset)sim.mode='manual';else if(u==C.auto)sim.mode='auto';
+ if(u==C.estop){clearInterval(simAutoT);sim.modal=false;sim.mode='estop'}else if(u==C.reset)sim.mode='manual';
+ else if(u==C.auto)simRunAuto(p.mode||'full');else if(u==C.autoPlanB)simRunAuto('planb');
  else if(u==C.gripper)sim.grip.t=n('mm');else if(u==C.rotate)sim.hdgT=n('deg');else if(u==C.chStop){sim.hdgT=sim.hdg;sim.rotating=false}else if(u==C.duty)sim.duty=n('max');
  else if(u==C.armShoulderElbow){a.tsh=n('sh');a.tel=n('el')}else if(u==C.armBase){a.tbase=n('deg')}
  else if(u==C.preset){const q=A.presets[n('i')].pose;a.tsh=q.sh;a.tel=q.el;a.tbase=q.base}
@@ -250,7 +267,7 @@ async function poll(){
     if(!online&&lost){needsAck=true;lost=false;drag={};hdgT=null;baseT=null;preset=null;ops.ch={};ops.gr={};ops.ar={}}   // never resume motion by itself
     online=true}
   else if(++fails>=CFG.poll.failLimit){if(online)lost=true;online=false;if(jsOn)releaseDrive()}
-  render();setTimeout(poll,CFG.poll.ms)}
+  render();setTimeout(poll,S?.mode==='auto'?180:CFG.poll.ms)}
 let tT;function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(tT);tT=setTimeout(()=>t.style.display='none',2500)}
 const thr=(f,ms)=>{let l=0,q;return(...a)=>{clearTimeout(q);const n=Date.now();if(n-l>=ms){l=n;f(...a)}else q=setTimeout(()=>{l=Date.now();f(...a)},ms-(n-l))}};
 
@@ -324,7 +341,8 @@ const eStart=()=>{if(S?.mode!=='estop'){hdgT=null;releaseDrive();cmd(CFG.api.est
 const eEnd=()=>{clearTimeout(eT);es.classList.remove('hold')};
 es.addEventListener('pointerdown',eStart);['pointerup','pointerleave','pointercancel','blur'].forEach(k=>es.addEventListener(k,eEnd));
 es.addEventListener('keydown',e=>{if((e.key==' '||e.key=='Enter')&&!e.repeat)eStart()});es.addEventListener('keyup',eEnd);
-$('#start').onclick=()=>cmd(CFG.api.auto,{},'ch');
+$('#startFull').onclick=()=>cmd(CFG.api.auto,{mode:'full'},'ch');
+$('#startPlanB').onclick=()=>cmd(CFG.api.autoPlanB,{},'ch');
 $('#cmStop').onclick=()=>{hdgT=null;if(jsOn)releaseDrive();cmd(CFG.api.estop,{})};
 
 /* ---- Gripper ---- */
@@ -377,16 +395,22 @@ function render(){
   showWhy('#whyCh',!o?'offline':est?'e-stop':needsAck?'tap banner to resume':!chOk?'chassis not connected':au?'autonomous: manual locked':rot?'rotating: drive locked':jsOn?'driving: rotate locked':'','ch');
   showWhy('#whyGr',!o?'offline':!grOk?'gripper not connected':au?'locked':'','gr');
   showWhy('#whyAr',!o?'offline':!arOk?'arm not connected':aBase?(a.pend?'moving to rotate pose…':'base turning: arm locked'):au?'locked':preset!=null&&ops.ar.s?`${A.presets[preset].n} ${A.presets[preset].s} ${opTxt('ar')}`:'','ar');
-  $('#start').disabled=!(o&&m==='manual'&&!needsAck&&chOk&&arOk);$('#start').textContent=au?'AUTO RUN':'START';
+  const startReady=o&&m==='manual'&&!needsAck&&chOk&&arOk;
+  $('#startFull').disabled=!startReady;$('#startPlanB').disabled=!startReady;
+  $('#startFull').textContent=(au&&S?.autoKind!=='planb')?'FULL RUN':'Full Auto';
+  $('#startPlanB').textContent=(au&&S?.autoKind==='planb')?'SCAN RUN':'Color Detect';
   es.classList.toggle('act',est);es.lastChild.textContent=est?'RESET':'E-STOP';
+  const sp=Array.isArray(S?.spots)?S.spots:[null,null,null];
+  [0,1,2].forEach(i=>{const el=$('#sp'+(i+1)),c=sp[i];el.className='spb'+(c==='RED'||c==='GREEN'||c==='BLUE'?' '+c.toLowerCase():'');el.textContent=`S${i+1}:${c||'--'}`});
   const usTxt=S?.us!=null?`${(S.us/10).toFixed(1)} cm`:'--',camTxt=S?.camDist!=null?`${(S.camDist/10).toFixed(1)} cm`:'--';
   $('#sens').textContent=`US: ${usTxt} | Cam: ${camTxt}${S?.color?' ('+S.color+')':''}`;
   const cm=$('#cmod'),col=S?.color;
   if(au&&S?.modal&&(col==='RED'||col==='GREEN'||col==='BLUE')){
     cm.className=col.toLowerCase();cm.style.display='flex';
     $('#cmWord').textContent=col;
-    $('#cmTag').textContent=`SPOT ${S.spot||1} — STAGE 2 AUTONOMOUS`;
+    $('#cmTag').textContent=`SPOT ${S.spot||1} — ${S.autoKind==='planb'?'COLOR DETECT (PLAN B)':'FULL AUTONOMOUS'}`;
     $('#cmSub').textContent=`${S.autoState||''}${S.camDist!=null?' · Cam dist '+(S.camDist/10).toFixed(1)+' cm':''}`;
+    $('#cmSpots').innerHTML=[0,1,2].map(i=>{const c=sp[i];const cls=c==='RED'||c==='GREEN'||c==='BLUE'?' '+c.toLowerCase():'';return `<span class="spb${cls}">SPOT ${i+1}: ${c||'--'}</span>`}).join('');
   }else{cm.style.display='none'}
   if(S?.hdg!=null){const t=S.hdgT??S.hdg,tg=rot&&hdgT!=null?hdgT:t;dH.set(S.hdg,tg);$('#hTxt').innerHTML=`${S.hdg.toFixed(0)}°`+(Math.abs(wrap(tg-S.hdg))>1?` <i>→ ${tg.toFixed(0)}°</i>`:'');if(!rot)hdgT=null}
   if(S?.duty!=null||drag.dS){setSl('dS',null,10,100,S?.duty,null,5);$('#dV').textContent=(+$('#dS').value).toFixed(0)+'%'}

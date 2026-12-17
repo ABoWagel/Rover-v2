@@ -180,6 +180,41 @@ void test_rgb_gradients_detected_across_shades() {
     TEST_ASSERT_EQUAL_UINT16(900, resB.area);
 }
 
+void test_distant_outlier_does_not_break_fill_ratio() {
+    std::vector<uint16_t> pixels(W * H);
+    fillFrame(pixels, makeBigEndianRgb565(235, 235, 235));
+
+    // Real centered 24x24 red cube
+    drawRect(pixels, 68, 50, 24, 24, makeBigEndianRgb565(205, 35, 35));
+    // Distant 3x3 red reflection at far bottom-right corner
+    drawRect(pixels, 152, 110, 3, 3, makeBigEndianRgb565(205, 35, 35));
+
+    camera_fb_t fb{reinterpret_cast<uint8_t*>(pixels.data()), pixels.size() * sizeof(uint16_t), W, H, PIXFORMAT_RGB565};
+    ColorBlockDetector detector;
+    BlockDetection res = detector.detect(&fb);
+
+    TEST_ASSERT_TRUE(res.found);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(BlockColor::RED), static_cast<uint8_t>(res.color));
+    TEST_ASSERT_EQUAL_UINT16(576, res.area);
+}
+
+void test_centered_block_beats_peripheral_neighbor() {
+    std::vector<uint16_t> pixels(W * H);
+    fillFrame(pixels, makeBigEndianRgb565(235, 235, 235));
+
+    // Centered green cube (24x24 = 576 px, offsetX ~ 0)
+    drawRect(pixels, 68, 50, 24, 24, makeBigEndianRgb565(30, 195, 35));
+    // Slightly larger peripheral red blob near far right edge (25x25 = 625 px, offsetX ~ +0.84)
+    drawRect(pixels, 134, 50, 25, 25, makeBigEndianRgb565(205, 35, 35));
+
+    camera_fb_t fb{reinterpret_cast<uint8_t*>(pixels.data()), pixels.size() * sizeof(uint16_t), W, H, PIXFORMAT_RGB565};
+    ColorBlockDetector detector;
+    BlockDetection res = detector.detect(&fb);
+
+    TEST_ASSERT_TRUE(res.found);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(BlockColor::GREEN), static_cast<uint8_t>(res.color));
+}
+
 int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_white_floor_returns_none);
@@ -188,5 +223,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_skinny_blue_wire_rejected_by_aspect_ratio);
     RUN_TEST(test_large_red_platform_accepted);
     RUN_TEST(test_rgb_gradients_detected_across_shades);
+    RUN_TEST(test_distant_outlier_does_not_break_fill_ratio);
+    RUN_TEST(test_centered_block_beats_peripheral_neighbor);
     return UNITY_END();
 }

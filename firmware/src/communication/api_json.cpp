@@ -67,7 +67,22 @@ int buildStatusJson(char* buf, size_t size, const StatusSnapshot& s)
     else              o.put(",\"color\":null");
     o.put(",\"modal\":%s", s.showColorModal ? "true" : "false");
     if (s.autoSpot > 0) o.put(",\"spot\":%u", static_cast<unsigned>(s.autoSpot));
-    if (s.autoState)    o.put(",\"autoState\":\"%s\"", s.autoState);
+    if (s.autoState)
+    {
+        o.put(",\"autoKind\":\"%s\"", s.autoRunKind == 1 ? "planb" : "full");
+        o.put(",\"autoState\":\"%s\"", s.autoState);
+    }
+    if (s.autoState || s.spotColors[0] || s.spotColors[1] || s.spotColors[2])
+    {
+        o.put(",\"spots\":[");
+        for (int i = 0; i < 3; ++i)
+        {
+            if (i > 0) o.put(",");
+            if (s.spotColors[i]) o.put("\"%s\"", s.spotColors[i]);
+            else                 o.put("null");
+        }
+        o.put("]");
+    }
     if (std::isfinite(s.blockDistanceMm)) { o.put(",\"camDist\":"); o.num(s.blockDistanceMm); }
     if (std::isfinite(s.ultrasonicMm))    { o.put(",\"us\":");      o.num(s.ultrasonicMm); }
     if (s.chassis.valid)

@@ -94,7 +94,7 @@ struct AutoRig
 
     // Idealized kinematics integration for host test (moves chassis directly by commanded velocities via ticks/yaw).
     float simYawDeg = 0.0f;
-    void step(const AutonomousSensors& sensIn, VisionColor spotColors[3])
+    void step(const AutonomousSensors& sensIn, VisionColor spotColors[3], bool bareMinimumMode = false)
     {
         nowMs += 10;
         const float dt = 0.01f;
@@ -112,17 +112,30 @@ struct AutoRig
         simYawDeg += wRps * (180.0f / 3.14159265f) * dt;
 
         AutonomousSensors s = sensIn;
-        s.imuValid = true;
-        s.yawContinuousDeg = simYawDeg;
+        if (!bareMinimumMode)
+        {
+            s.imuValid = true;
+            s.yawContinuousDeg = simYawDeg;
+        }
+        else
+        {
+            s.imuValid = false;
+            s.usValid = false;
+            s.camOffsetX = 0.0f;
+            s.camDistanceMm = 0.0f;
+        }
         const int idx = autoMode.currentSpot() - 1;
         if (autoMode.currentState() == AutoState::SPOT_SETTLE || autoMode.currentState() == AutoState::SPOT_CENTER)
         {
             s.camValid = true;
             s.camColor = spotColors[idx];
-            s.camOffsetX = 0.0f;
-            s.camDistanceMm = 140.0f;
+            if (!bareMinimumMode)
+            {
+                s.camOffsetX = 0.0f;
+                s.camDistanceMm = 140.0f;
+            }
         }
-        else if (autoMode.currentState() == AutoState::PLATFORM_CENTER)
+        else if (!bareMinimumMode && autoMode.currentState() == AutoState::PLATFORM_CENTER)
         {
             s.camValid = true;
             s.camColor = VisionColor::RED;
@@ -135,25 +148,36 @@ struct AutoRig
 
 static void test_stage2_spot1_red()
 {
-    std::printf("[2] Stage 2: Spot 1 RED -> immediate pick + 2s lift + platform + 3s hold\n");
+    std::printf("[2] Stage 2: Spot 1 RED -> scan all 3, return to Spot 1, pick + 10s lift + platform + 3s hold\n");
     AutoRig r;
     VisionColor spots[3] = { VisionColor::RED, VisionColor::GREEN, VisionColor::BLUE };
     AutonomousSensors s0; s0.imuValid = true;
     CHECK(r.autoMode.start(r.nowMs, s0), "start accepted");
 
-    bool sawModalRed = false, sawHold2s = false, sawHold3s = false;
+    bool sawRed = false, sawGreen = false, sawBlue = false, sawReturn = false, sawHold3s = false;
+    uint32_t holdLiftMs = 0;
     uint8_t maxSpotVisited = 1;
-    for (int i = 0; i < 6000 && r.autoMode.isActive(); ++i)
+    for (int i = 0; i < 10000 && r.autoMode.isActive(); ++i)
     {
         r.step(s0, spots);
-        if (r.autoMode.shouldShowColorModal() && r.autoMode.detectedColor() == VisionColor::RED) sawModalRed = true;
-        if (r.autoMode.currentState() == AutoState::HOLD_LIFT_2S) sawHold2s = true;
-        if (r.autoMode.currentState() == AutoState::HOLD_PLACE_3S) sawHold3s = true;
+        if (r.autoMode.shouldShowColorModal())
+        {
+            if (r.autoMode.detectedColor() == VisionColor::RED)   sawRed   = true;
+            if (r.autoMode.detectedColor() == VisionColor::GREEN) sawGreen = true;
+            if (r.autoMode.detectedColor() == VisionColor::BLUE)  sawBlue  = true;
+        }
+        if (r.autoMode.currentState() == AutoState::PLANB_RETURN_RED) sawReturn = true;
+        if (r.autoMode.currentState() == AutoState::HOLD_LIFT_2S)     holdLiftMs += 10;
+        if (r.autoMode.currentState() == AutoState::HOLD_PLACE_3S)    sawHold3s = true;
         if (r.autoMode.currentSpot() > maxSpotVisited) maxSpotVisited = r.autoMode.currentSpot();
     }
     CHECK(r.autoMode.isComplete(), "completed cleanly (state=%s)", r.autoMode.stateName());
-    CHECK(maxSpotVisited == 1, "did NOT scan past Spot 1 when Spot 1 was RED (visited=%u)", maxSpotVisited);
-    CHECK(sawModalRed && sawHold2s && sawHold3s, "modal RED + 2s lift hold + 3s place hold executed");
+    CHECK(maxSpotVisited == 3, "scanned all 3 spots even when Spot 1 was RED (visited=%u)", maxSpotVisited);
+    CHECK(sawRed && sawGreen && sawBlue && sawReturn, "displayed RED, GREEN, BLUE and returned to Spot 1");
+    CHECK(r.autoMode.spotColor(0) == VisionColor::RED && r.autoMode.spotColor(1) == VisionColor::GREEN && r.autoMode.spotColor(2) == VisionColor::BLUE,
+          "recorded all 3 spot colors persistently");
+    CHECK(holdLiftMs >= 10000 && sawHold3s, "10s lift hold (%lu ms) + 3s place hold executed", static_cast<unsigned long>(holdLiftMs));
+    CHECK(r.autoMode.currentSpot() == 1, "picked from Spot 1");
     CHECK(std::fabs(r.arm.jointAngle(ArmJoint::BASE) + 90.0f) < 0.5f, "arm base turned to -90 right side");
 }
 
@@ -178,7 +202,70 @@ static void test_stage2_spot3_red()
     }
     CHECK(r.autoMode.isComplete(), "completed Spot 3 RED cleanly (state=%s)", r.autoMode.stateName());
     CHECK(sawGreen && sawBlue && sawRed, "displayed GREEN, BLUE, and RED modals in sequence");
+    CHECK(r.autoMode.spotColor(0) == VisionColor::GREEN && r.autoMode.spotColor(1) == VisionColor::BLUE && r.autoMode.spotColor(2) == VisionColor::RED,
+          "recorded all 3 spot colors persistently");
     CHECK(r.autoMode.currentSpot() == 3, "picked from Spot 3");
+}
+
+static void test_planb_scans_all_3_even_if_spot1_red()
+{
+    std::printf("[4] Plan B (bare minimum): Spot 1 RED, Spot 2 GREEN, Spot 3 BLUE -> scans all 3 then grips Spot 1\n");
+    AutoRig r;
+    VisionColor spots[3] = { VisionColor::RED, VisionColor::GREEN, VisionColor::BLUE };
+    AutonomousSensors s0; // bare-minimum: imuValid=false, usValid=false, camDistanceMm=0
+    CHECK(r.autoMode.start(r.nowMs, s0, AutoRunMode::COLOR_PLAN_B), "Plan B start accepted");
+
+    bool sawRed = false, sawGreen = false, sawBlue = false, sawReturn = false, sawHold2s = false, sawHold3s = false;
+    for (int i = 0; i < 10000 && r.autoMode.isActive(); ++i)
+    {
+        r.step(s0, spots, true);
+        if (r.autoMode.shouldShowColorModal())
+        {
+            if (r.autoMode.detectedColor() == VisionColor::RED)   sawRed   = true;
+            if (r.autoMode.detectedColor() == VisionColor::GREEN) sawGreen = true;
+            if (r.autoMode.detectedColor() == VisionColor::BLUE)  sawBlue  = true;
+        }
+        if (r.autoMode.currentState() == AutoState::PLANB_RETURN_RED) sawReturn = true;
+        if (r.autoMode.currentState() == AutoState::HOLD_LIFT_2S)    sawHold2s = true;
+        if (r.autoMode.currentState() == AutoState::HOLD_PLACE_3S)   sawHold3s = true;
+    }
+    CHECK(r.autoMode.isComplete(), "Plan B completed Spot 1 RED cleanly (state=%s)", r.autoMode.stateName());
+    CHECK(sawRed && sawGreen && sawBlue, "Plan B displayed RED, GREEN, and BLUE even when Spot 1 was RED");
+    CHECK(r.autoMode.spotColor(0) == VisionColor::RED && r.autoMode.spotColor(1) == VisionColor::GREEN && r.autoMode.spotColor(2) == VisionColor::BLUE,
+          "Plan B kept all 3 spot colors (%s,%s,%s)",
+          r.autoMode.spotColorName(0) ? r.autoMode.spotColorName(0) : "null",
+          r.autoMode.spotColorName(1) ? r.autoMode.spotColorName(1) : "null",
+          r.autoMode.spotColorName(2) ? r.autoMode.spotColorName(2) : "null");
+    CHECK(sawReturn && sawHold2s && sawHold3s, "Plan B drove back from Spot 3 to Spot 1, gripped (10s lift) and placed (3s hold)");
+    CHECK(r.autoMode.currentSpot() == 1, "Plan B selected Spot 1 for grip/place");
+    CHECK(std::fabs(r.autoMode.computedPickReachMm() - ArmParams::PICK_REACH_MM) < 0.1f, "Plan B used hardcoded PICK_REACH_MM");
+}
+
+static void test_planb_spot2_red()
+{
+    std::printf("[5] Plan B: Spot 1 GREEN, Spot 2 RED, Spot 3 BLUE -> scans all 3 then grips Spot 2\n");
+    AutoRig r;
+    VisionColor spots[3] = { VisionColor::GREEN, VisionColor::RED, VisionColor::BLUE };
+    AutonomousSensors s0;
+    r.autoMode.start(r.nowMs, s0, AutoRunMode::COLOR_PLAN_B);
+    for (int i = 0; i < 10000 && r.autoMode.isActive(); ++i) r.step(s0, spots, true);
+    CHECK(r.autoMode.isComplete(), "Plan B completed Spot 2 RED cleanly (state=%s)", r.autoMode.stateName());
+    CHECK(r.autoMode.spotColor(0) == VisionColor::GREEN && r.autoMode.spotColor(1) == VisionColor::RED && r.autoMode.spotColor(2) == VisionColor::BLUE,
+          "Plan B printed all 3 spot colors when Spot 2 was RED");
+    CHECK(r.autoMode.currentSpot() == 2, "Plan B gripped Spot 2");
+}
+
+static void test_full_auto_without_imu_completes_or_stops_safely()
+{
+    std::printf("[6] Full Auto without IMU (no encoders/IMU) completes via timed fallback\n");
+    AutoRig r;
+    VisionColor spots[3] = { VisionColor::GREEN, VisionColor::RED, VisionColor::BLUE };
+    AutonomousSensors s0;
+    r.autoMode.start(r.nowMs, s0, AutoRunMode::FULL_AUTO);
+    for (int i = 0; i < 10000 && r.autoMode.isActive(); ++i) r.step(s0, spots, true);
+    CHECK(r.autoMode.isComplete(), "Full Auto without IMU/distance finished safely (state=%s)", r.autoMode.stateName());
+    CHECK(r.autoMode.spotColor(0) == VisionColor::GREEN && r.autoMode.spotColor(1) == VisionColor::RED && r.autoMode.spotColor(2) == VisionColor::BLUE,
+          "Recorded all 3 scanned spots without IMU");
 }
 
 int main()
@@ -186,6 +273,9 @@ int main()
     test_vision_parser();
     test_stage2_spot1_red();
     test_stage2_spot3_red();
+    test_planb_scans_all_3_even_if_spot1_red();
+    test_planb_spot2_red();
+    test_full_auto_without_imu_completes_or_stops_safely();
     std::printf("\n%d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;
 }

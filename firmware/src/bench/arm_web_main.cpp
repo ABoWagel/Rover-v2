@@ -295,7 +295,7 @@ namespace
         return s;
     }
 
-    ApiResult startAutonomous()
+    ApiResult startAutonomous(AutoRunMode runKind)
     {
         if (!chassisReady) return ApiResult{503, "CHASSIS_NOT_AVAILABLE"};
         if (!arm.isInitialized() || !arm.geometryConfirmed())
@@ -303,10 +303,11 @@ namespace
         if (autoMode.isActive()) return ApiResult{409, "AUTO_ACTIVE"};
         headingActive = false;
         const AutonomousSensors s = readSensors(millis());
-        if (!autoMode.start(millis(), s))
+        if (!autoMode.start(millis(), s, runKind))
             return ApiResult{409, "AUTO_START_FAILED"};
         lastLoggedAutoState = AutoState::IDLE;
-        Serial.println(F("[AUTO] Stage 2 started"));
+        Serial.printf("[AUTO] Stage 2 started (%s)\n",
+                      runKind == AutoRunMode::COLOR_PLAN_B ? "PLAN_B" : "FULL_AUTO");
         return ApiResult{};
     }
 #endif
@@ -337,10 +338,14 @@ namespace
             if (autoMode.currentState() != lastLoggedAutoState)
             {
                 lastLoggedAutoState = autoMode.currentState();
-                Serial.printf("[AUTO] state=%s spot=%u color=%s camDist=%.0fmm pickReach=%.0fmm us=%.0fmm\n",
+                Serial.printf("[AUTO:%s] state=%s spot=%u color=%s spots=[%s,%s,%s] camDist=%.0fmm pickReach=%.0fmm us=%.0fmm\n",
+                              autoMode.runMode() == AutoRunMode::COLOR_PLAN_B ? "PLANB" : "FULL",
                               autoMode.stateName(),
                               static_cast<unsigned>(autoMode.currentSpot()),
                               autoMode.detectedColorName() ? autoMode.detectedColorName() : "NONE",
+                              autoMode.spotColorName(0) ? autoMode.spotColorName(0) : "--",
+                              autoMode.spotColorName(1) ? autoMode.spotColorName(1) : "--",
+                              autoMode.spotColorName(2) ? autoMode.spotColorName(2) : "--",
                               autoMode.measuredBlockDistMm(),
                               autoMode.computedPickReachMm(),
                               s.usValid ? s.usDistanceMm : -1.0f);
@@ -483,18 +488,24 @@ void setup()
     web.onChassisRotate([](float deg, float rate) { return chassisRotate(deg, rate); });
     web.onChassisDuty  ([](float maxDuty) { return chassisSetDuty(maxDuty); });
     web.onChassisStatus([]() { return chassisTelemetry(); });
-    web.onAutoStart    ([]() { return startAutonomous(); });
+    web.onAutoStart     ([]() { return startAutonomous(AutoRunMode::FULL_AUTO); });
+    web.onAutoPlanBStart([]() { return startAutonomous(AutoRunMode::COLOR_PLAN_B); });
     web.onAutoStatus   ([](StatusSnapshot& s) {
         const uint32_t now = millis();
         const bool camFresh = cameraUart.isFresh(now);
         const VisionReading& vr = cameraUart.latest();
-        s.autoMode       = autoMode.isActive();
-        s.autoState      = autoMode.stateName();
+        const bool autoAlive = autoMode.isActive();
+        const bool autoDone = autoMode.isComplete() || autoMode.isFailed();
+        s.autoMode       = autoAlive;
+        s.autoRunKind    = static_cast<uint8_t>(autoMode.runMode());
+        s.autoState      = (autoAlive || autoDone) ? autoMode.stateName() : nullptr;
         s.autoSpot       = autoMode.currentSpot();
-        s.blockColor     = autoMode.isActive() ? autoMode.detectedColorName()
-                                               : (camFresh && vr.detected ? visionColorName(vr.color) : nullptr);
+        for (uint8_t i = 0; i < 3; ++i) s.spotColors[i] = autoMode.spotColorName(i);
+        s.blockColor     = (autoAlive && autoMode.detectedColorName())
+                               ? autoMode.detectedColorName()
+                               : (camFresh && vr.detected ? visionColorName(vr.color) : nullptr);
         s.showColorModal = autoMode.shouldShowColorModal();
-        s.blockDistanceMm = autoMode.isActive() && autoMode.measuredBlockDistMm() > 0.0f
+        s.blockDistanceMm = autoAlive && autoMode.measuredBlockDistMm() > 0.0f
                               ? autoMode.measuredBlockDistMm()
                               : (camFresh && vr.detected ? vr.distanceMm : NAN);
         s.ultrasonicMm   = ultrasonic.hasReading(now) ? ultrasonic.distanceMm() : NAN;

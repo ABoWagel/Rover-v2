@@ -63,7 +63,7 @@ constexpr float GRIPPER_CLOSED_WIDTH_MM  = 46.0f;   // CONFIRMED (CAD), pad to p
     constexpr float STAGE2_PLATFORM_FROM_SPOT1_MM  = 1100.0f;  // 110 cm right of spot 1
     // After 90 deg CCW left turn from start line, spots 2, 3, and the red platform lie behind (-X) the rover.
     constexpr float STAGE2_ROW_TRAVEL_SIGN         = -1.0f;
-    constexpr uint32_t STAGE2_HOLD_LIFT_MS         = 2000;     // Rule 6.17: 2 s lift hold
+    constexpr uint32_t STAGE2_HOLD_LIFT_MS         = 10000;    // 10 s lift hold after picking RED
     constexpr uint32_t STAGE2_HOLD_PLACE_MS        = 3000;     // Rule 6.17: 3 s untouched on platform
 }
 

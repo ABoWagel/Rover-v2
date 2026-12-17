@@ -20,7 +20,8 @@
 //   POST /api/chassis/rotate?deg=D&rate=DEGPS absolute heading target
 //   POST /api/chassis/duty?max=PCT            DC motor PWM duty limit [0..100]
 //   POST /api/estop , /api/estop/reset      software stop latch. NOT a substitute for the physical e-stop.
-//   POST /api/auto/start             answers 501 until autonomous mode is implemented
+//   POST /api/auto/start[?mode=full|planb]  start Stage 2 Full Auto or Plan B Color Scan
+//   POST /api/auto/planb                    alias for /api/auto/start?mode=planb
 //
 // Replies: 200 {"ok":true}, or an error {"error":"NAME"[, "allowed":[min,max]]} with
 //   400 = the command itself is not doable / bad argument, 409 = right command, wrong state (e-stop, base turning, geometry),
@@ -40,6 +41,7 @@ class WifiServer
         using ChassisDutyFn   = std::function<ApiResult(float maxDutyPercent)>;
         using ChassisStatusFn = std::function<ChassisTelemetry()>;
         using AutoStartFn     = std::function<ApiResult()>;
+        using AutoPlanBStartFn = std::function<ApiResult()>;
         using AutoStatusFn    = std::function<void(StatusSnapshot&)>;
         using EstopFn         = std::function<void(bool latched)>;
 
@@ -65,6 +67,7 @@ class WifiServer
         void onChassisDuty(ChassisDutyFn fn)    { chassisDuty = std::move(fn); }
         void onChassisStatus(ChassisStatusFn fn){ chassisStatus = std::move(fn); }
         void onAutoStart(AutoStartFn fn)        { autoStart = std::move(fn); }
+        void onAutoPlanBStart(AutoPlanBStartFn fn) { autoPlanBStart = std::move(fn); }
         void onAutoStatus(AutoStatusFn fn)      { autoStatus = std::move(fn); }
         void onEstop(EstopFn fn)                 { estopFn = std::move(fn); }
 
@@ -84,6 +87,7 @@ class WifiServer
         ChassisDutyFn   chassisDuty;
         ChassisStatusFn chassisStatus;
         AutoStartFn     autoStart;
+        AutoPlanBStartFn autoPlanBStart;
         AutoStatusFn    autoStatus;
         EstopFn         estopFn;
         bool            estop = false;     // latched until /api/estop/reset
@@ -103,6 +107,7 @@ class WifiServer
         void handleChassisRotate();
         void handleChassisDuty();
         void handleAutoStart();
+        void handleAutoPlanBStart();
         void handleEstop(bool latch);
         void handleNotImplemented();
 

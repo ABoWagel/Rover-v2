@@ -108,19 +108,43 @@ namespace
     AutoState        lastLoggedAutoState = AutoState::IDLE;
 #endif
 
+    constexpr float MANUAL_LINEAR_ACCEL_MPS_S  = 1.2f;
+    constexpr float MANUAL_ANGULAR_ACCEL_RPS_S = 6.0f;
+
     bool     imuReady = false;
     bool     chassisReady = false;
     bool     headingActive = false;
+    bool     manualDriveActive = false;
     float    headingCurrentRad = 0.0f;
     float    targetHeadingRad = 0.0f;
     float    targetHeadingDeg = 0.0f;
     float    headingMaxRateRadPerSec = 0.0f;
     float    headingTurnRateRadPerSec = 0.0f;
-    float    manualAngularRadPerSec = 0.0f;
+    float    headingRemainingRad = 0.0f;
+    float    targetManualV = 0.0f;
+    float    targetManualW = 0.0f;
+    float    rampedV = 0.0f;
+    float    rampedW = 0.0f;
     uint32_t headingDurationMs = 0;
     uint32_t headingStartMs = 0;
     uint32_t lastManualCmdMs = 0;
     uint32_t lastChassisUpdateMs = 0;
+
+    float stepToward(float cur, float tgt, float maxStep)
+    {
+        if (tgt > cur + maxStep) return cur + maxStep;
+        if (tgt < cur - maxStep) return cur - maxStep;
+        return tgt;
+    }
+
+    void resetManualRamp()
+    {
+        manualDriveActive = false;
+        targetManualV = 0.0f;
+        targetManualW = 0.0f;
+        rampedV = 0.0f;
+        rampedW = 0.0f;
+    }
 
     inline bool isAutoActive()
     {
@@ -210,7 +234,8 @@ namespace
         if (!chassisReady) return ApiResult{503, "CHASSIS_NOT_AVAILABLE"};
         headingActive = false;
         headingTurnRateRadPerSec = 0.0f;
-        manualAngularRadPerSec = 0.0f;
+        headingRemainingRad = 0.0f;
+        resetManualRamp();
         chassis.stop();
         return ApiResult{};
     }
@@ -226,17 +251,21 @@ namespace
         const float maxAngular = 2.0f * maxLinear / RoverParams::TRACK_WIDTH_M;
         headingActive = false;
         headingTurnRateRadPerSec = 0.0f;
+        headingRemainingRad = 0.0f;
         if (linearMps == 0.0f && angularRadPerSec == 0.0f)
         {
-            manualAngularRadPerSec = 0.0f;
+            resetManualRamp();
             chassis.stop();
             return ApiResult{};
         }
-        const float clampedV = std::clamp(linearMps, -maxLinear, maxLinear);
-        const float clampedW = std::clamp(angularRadPerSec, -maxAngular, maxAngular);
-        manualAngularRadPerSec = clampedW;
+        targetManualV = std::clamp(linearMps, -maxLinear, maxLinear);
+        targetManualW = std::clamp(angularRadPerSec, -maxAngular, maxAngular);
+        manualDriveActive = true;
         lastManualCmdMs = millis();
-        chassis.setVelocity(clampedV, clampedW);
+        // Send immediate gentle first step; updateChassis() ramps smoothly every 10 ms to avoid inrush spikes.
+        rampedV = stepToward(rampedV, targetManualV, MANUAL_LINEAR_ACCEL_MPS_S * 0.02f);
+        rampedW = stepToward(rampedW, targetManualW, MANUAL_ANGULAR_ACCEL_RPS_S * 0.02f);
+        chassis.setVelocity(rampedV, rampedW);
         return ApiResult{};
     }
 
@@ -258,21 +287,24 @@ namespace
         if (imuReady) headingCurrentRad = imu.data().yawDeg * kDegToRad;
         const float deltaRad = wrapRadians(targetHeadingRad - headingCurrentRad);
         const float tolerance = RoverParams::CHASSIS_HEADING_TOLERANCE_DEG * kDegToRad;
-        manualAngularRadPerSec = 0.0f;
+        resetManualRamp();
         if (std::fabs(deltaRad) <= tolerance)
         {
             headingActive = false;
+            headingRemainingRad = 0.0f;
             headingCurrentRad = targetHeadingRad;
             chassis.stop();
             return ApiResult{};
         }
 
-        // Turn with a single fixed Left/Right rate (never flipping direction mid-turn).
+        // Turn with a single fixed Left/Right rate and smooth ramp (never flipping direction mid-turn).
         headingTurnRateRadPerSec = (deltaRad >= 0.0f) ? headingMaxRateRadPerSec : -headingMaxRateRadPerSec;
-        headingDurationMs = static_cast<uint32_t>(std::lround((std::fabs(deltaRad) / headingMaxRateRadPerSec) * 1000.0f));
+        headingRemainingRad = std::fabs(deltaRad);
+        headingDurationMs = static_cast<uint32_t>(std::lround((headingRemainingRad / headingMaxRateRadPerSec) * 1000.0f));
         headingStartMs = millis();
         headingActive = true;
-        chassis.setVelocity(0.0f, headingTurnRateRadPerSec);
+        rampedW = stepToward(0.0f, headingTurnRateRadPerSec, MANUAL_ANGULAR_ACCEL_RPS_S * 0.02f);
+        chassis.setVelocity(0.0f, rampedW);
         return ApiResult{};
     }
 
@@ -302,6 +334,7 @@ namespace
             return ApiResult{409, "GEOMETRY_NOT_CONFIGURED"};
         if (autoMode.isActive()) return ApiResult{409, "AUTO_ACTIVE"};
         headingActive = false;
+        resetManualRamp();
         const AutonomousSensors s = readSensors(millis());
         if (!autoMode.start(millis(), s, runKind))
             return ApiResult{409, "AUTO_START_FAILED"};
@@ -325,6 +358,7 @@ namespace
         if (web.estopLatched())
         {
             headingActive = false;
+            resetManualRamp();
 #ifdef ROVER_WEB_WITH_ARM
             if (autoMode.isActive()) autoMode.stop();
 #endif
@@ -333,6 +367,7 @@ namespace
 #ifdef ROVER_WEB_WITH_ARM
         else if (autoMode.isActive())
         {
+            resetManualRamp();
             const AutonomousSensors s = readSensors(now);
             autoMode.update(now, s);
             if (autoMode.currentState() != lastLoggedAutoState)
@@ -355,6 +390,7 @@ namespace
         else if (headingActive)
         {
             const uint32_t rotElapsedMs = now - headingStartMs;
+            rampedW = stepToward(rampedW, headingTurnRateRadPerSec, MANUAL_ANGULAR_ACCEL_RPS_S * dt);
             if (imuReady)
             {
                 headingCurrentRad = imu.data().yawDeg * kDegToRad;
@@ -362,37 +398,58 @@ namespace
                     ? wrapRadians(targetHeadingRad - headingCurrentRad)
                     : wrapRadians(headingCurrentRad - targetHeadingRad);
                 const float tolerance = RoverParams::CHASSIS_HEADING_TOLERANCE_DEG * kDegToRad;
-                const uint32_t maxTurnMs = headingDurationMs * 2u + 500u;
+                const uint32_t maxTurnMs = headingDurationMs * 2u + 800u;
                 if (remaining <= tolerance || rotElapsedMs >= maxTurnMs)
                 {
                     headingActive = false;
                     headingTurnRateRadPerSec = 0.0f;
+                    headingRemainingRad = 0.0f;
+                    rampedW = 0.0f;
                     chassis.stop();
                 }
                 else
                 {
-                    chassis.setVelocity(0.0f, headingTurnRateRadPerSec);
+                    chassis.setVelocity(0.0f, rampedW);
                 }
             }
             else
             {
-                headingCurrentRad = wrapRadians(headingCurrentRad + headingTurnRateRadPerSec * dt);
-                if (rotElapsedMs >= headingDurationMs)
+                const float stepRad = std::fabs(rampedW) * dt;
+                headingCurrentRad = wrapRadians(headingCurrentRad + rampedW * dt);
+                headingRemainingRad = (stepRad < headingRemainingRad) ? (headingRemainingRad - stepRad) : 0.0f;
+                const uint32_t maxTurnMs = headingDurationMs + 1200u;
+                if (headingRemainingRad <= (RoverParams::CHASSIS_HEADING_TOLERANCE_DEG * kDegToRad) || rotElapsedMs >= maxTurnMs)
                 {
                     headingActive = false;
                     headingTurnRateRadPerSec = 0.0f;
+                    headingRemainingRad = 0.0f;
+                    rampedW = 0.0f;
                     headingCurrentRad = targetHeadingRad;
                     chassis.stop();
                 }
                 else
                 {
-                    chassis.setVelocity(0.0f, headingTurnRateRadPerSec);
+                    chassis.setVelocity(0.0f, rampedW);
                 }
             }
         }
-        else if (!imuReady && manualAngularRadPerSec != 0.0f && (now - lastManualCmdMs) < 500)
+        else if (manualDriveActive)
         {
-            headingCurrentRad = wrapRadians(headingCurrentRad + manualAngularRadPerSec * dt);
+            if ((now - lastManualCmdMs) >= 450)
+            {
+                resetManualRamp();
+                chassis.stop();
+            }
+            else
+            {
+                rampedV = stepToward(rampedV, targetManualV, MANUAL_LINEAR_ACCEL_MPS_S * dt);
+                rampedW = stepToward(rampedW, targetManualW, MANUAL_ANGULAR_ACCEL_RPS_S * dt);
+                if (!imuReady && rampedW != 0.0f)
+                {
+                    headingCurrentRad = wrapRadians(headingCurrentRad + rampedW * dt);
+                }
+                chassis.setVelocity(rampedV, rampedW);
+            }
         }
         chassis.update(dt);
     }
@@ -402,12 +459,19 @@ namespace
 void setup()
 {
     Serial.begin(115200);
-    delay(500);
+    // Layer 1: let supply rails and decoupling capacitors charge before any actuator or Wi-Fi spike
+    delay(800);
     Serial.println(F("\nRover web controller"));
     Serial.printf("Reset reason : %s\n", Bench::resetReasonName());
+    if (esp_reset_reason() == ESP_RST_BROWNOUT)
+    {
+        Serial.println(F("[POWER] Previous reset was BROWNOUT — extra 1500 ms capacitor settle delay..."));
+        delay(1500);
+    }
 
 #ifdef ROVER_WEB_WITH_ARM
-    // Staggered start: initialising all four servos in the same instant is the classic brown-out.
+    // Layer 2: Stagger arm servos one-by-one and finish slow stow BEFORE gripper, chassis, or Wi-Fi
+    Serial.println(F("[BOOT] Stage 1/4: Soft-starting arm servos (elbow -> shoulder -> base)..."));
     if (!arm.init())
     {
         if (arm.configError()) Serial.printf("CONFIG ERROR - no pulse sent: %s\n", arm.configError());
@@ -420,14 +484,23 @@ void setup()
 #else
     Serial.println(F("PROFILE      : FULL (calibrated limits) - only use after the bench calibration"));
 #endif
-    Serial.printf("Soft start   : assuming boot pose sh %.0f / el %.0f deg, then moving to stow at %.0f deg/s\n",
-                  armCfg.bootAngles.shoulderDeg, armCfg.bootAngles.elbowDeg, armCfg.bootSpeedDegPerSec);
-    while (!arm.bootPulsesSent()) { arm.update(millis()); delay(5); }
-    delay(300);
+    Serial.printf("Soft start   : assuming boot pose sh %.0f / el %.0f deg, then moving to stow at %.0f deg/s (stagger %u ms)\n",
+                  armCfg.bootAngles.shoulderDeg, armCfg.bootAngles.elbowDeg,
+                  armCfg.bootSpeedDegPerSec, static_cast<unsigned>(armCfg.bootStaggerMs));
+    const uint32_t armWaitStart = millis();
+    while (!arm.bootMoveDone() && (millis() - armWaitStart < 12000))
+    {
+        arm.update(millis());
+        delay(10);
+    }
+    delay(400);
+
+    Serial.println(F("[BOOT] Stage 2/4: Initializing gripper servo..."));
     gripper.init();
     if (!gripperServo.isInitialized()) { Serial.println(F("ERROR: gripper servo failed to initialise")); return; }
     if (RoverParams::GRIPPER_CALIBRATED)
         gripperServo.setAngleLimits((float)Bench::SAFE_MIN_ANGLE, (float)Bench::SAFE_MAX_ANGLE);
+    delay(400);
 
     Serial.printf("Arm pins     : base GPIO%u, shoulder GPIO%u, elbow GPIO%u   gripper GPIO%u\n",
                   armCfg.joints[0].pin, armCfg.joints[1].pin, armCfg.joints[2].pin, Pins::PIN_GRIPPER_SERVO);
@@ -439,19 +512,24 @@ void setup()
 #endif
 
 #ifdef ROVER_WEB_WITH_CHASSIS
+    // Layer 3: Sequence sensors and motor drivers with pauses (all DC motors stay braked at 0% PWM)
+    Serial.println(F("[BOOT] Stage 3/4: Initializing sensors and braked DC motor drivers..."));
     imuReady = imu.init();
     if (imuReady) Serial.println(F("IMU          : MPU6050 ready (yaw tracking enabled)"));
-    else          Serial.printf("IMU          : %s (using wheel odometry fallback)\n", imu.lastError());
+    else          Serial.printf("IMU          : %s (using timed/odometry fallback)\n", imu.lastError());
+    delay(150);
 
     ultrasonic.init();
     cameraUart.init();
     Serial.printf("Sensors      : HC-SR04 (TRIG=%u, ECHO=%u) | CAM UART RX=%u @ %lu\n",
                   Pins::PIN_US_TRIG, Pins::PIN_US_ECHO, Pins::PIN_CAM_UART_RX,
                   static_cast<unsigned long>(Pins::CAM_UART_BAUD));
+    delay(150);
 
     if (chassisConfigValid())
     {
         leftDriver.init();
+        delay(150);
         rightDriver.init();
         leftWheel.setPIDGains(RoverParams::DEFAULT_KP, RoverParams::DEFAULT_KI,
                               RoverParams::DEFAULT_KD, RoverParams::MAX_INTEGRAL);
@@ -462,7 +540,7 @@ void setup()
         chassis.resetOdometry();
         chassisReady = true;
         lastChassisUpdateMs = millis();
-        Serial.println(F("Chassis      : configured; differential drive enabled"));
+        Serial.println(F("Chassis      : configured; differential drive enabled (10% duty limit, braked at rest)"));
     }
     else
     {
@@ -516,6 +594,7 @@ void setup()
         arm.stop();
         gripper.moveToAngle(gripper.angle());
         headingActive = false;
+        resetManualRamp();
         if (chassisReady) chassis.stop();
     });
 #elif defined(ROVER_WEB_WITH_ARM)
@@ -551,10 +630,14 @@ void setup()
     web.onEstop([](bool latched) {
         if (!latched) return;
         headingActive = false;
+        resetManualRamp();
         if (chassisReady) chassis.stop();
     });
 #endif
 
+    // Layer 4: settle before turning on the ~400 mA Wi-Fi SoftAP TX calibration burst
+    Serial.println(F("[BOOT] Stage 4/4: Starting Wi-Fi Access Point..."));
+    delay(350);
     if (!web.beginAccessPoint(WIFI_AP_SSID, WIFI_AP_PASSWORD))
     {
         Serial.println(F("ERROR: could not start the access point (password must be 8+ characters)"));

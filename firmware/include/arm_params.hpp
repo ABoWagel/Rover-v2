@@ -161,8 +161,8 @@ namespace ArmParams
     constexpr ArmAngles BOOT_ANGLES        = BENCH ? ArmAngles{ 40.0f, 0.0f } : ArmAngles{ 40.0f, 0.0f };     // PLACEHOLDER = servo CENTRE (servo 0 deg) of shoulder and elbow,
                                                                    // the safest first pulse. TODO(mech): replace with the real resting pose.
     constexpr float     BOOT_SERVO_MARGIN_DEG = 10.0f;             // guard: the first pulse must be >= 10 deg from a servo end
-    constexpr float     BOOT_SPEED_DEG_S   = 12.0f;                // slow, gentle
-    constexpr uint16_t  BOOT_STAGGER_MS    = 400;                  // pause between joints' first pulses
+    constexpr float     BOOT_SPEED_DEG_S   = 10.0f;                // slow, gentle soft-start speed
+    constexpr uint16_t  BOOT_STAGGER_MS    = 650;                  // wide stagger between joints' first pulses to limit inrush current
     constexpr ArmAngles CARRY_ANGLES   = BENCH ? ArmAngles{ 40.0f, 0.0f } : ArmAngles{ 60.0f, -30.0f };   // compact, safe to drive   TODO(mech)  (elbow = forearm angle from horizontal)
 
     // rotatePos: upper arm vertical, forearm folded back. Compact so the swept circle is small and

@@ -71,7 +71,55 @@ namespace
     bool       webReady = false;
 
 #ifdef ROVER_WEB_WITH_ARM
-    uint32_t   lastArmPrintMs = 0;
+    enum class ServoBusOwner : uint8_t { IDLE = 0, ARM, GRIPPER };
+    ServoBusOwner servoOwner     = ServoBusOwner::IDLE;
+    uint32_t      servoGapUntil  = 0;
+    uint32_t      lastArmPrintMs = 0;
+
+    void stepArmAndGripperPhased(uint32_t now)
+    {
+        const bool armBusy  = !arm.bootMoveDone() || arm.isMoving() || arm.isRotationPending() || arm.isRotating();
+        const bool gripBusy = gripper.isMoving();
+
+        if (servoOwner == ServoBusOwner::ARM)
+        {
+            arm.update(now);
+            const bool stillBusy = !arm.bootMoveDone() || arm.isMoving() || arm.isRotationPending() || arm.isRotating();
+            if (!stillBusy)
+            {
+                servoOwner    = ServoBusOwner::IDLE;
+                servoGapUntil = now + ArmParams::PHASE_GAP_MS;
+            }
+            return;
+        }
+
+        if (servoOwner == ServoBusOwner::GRIPPER)
+        {
+            arm.syncClock(now);
+            gripper.update(now);
+            if (!gripper.isMoving())
+            {
+                servoOwner    = ServoBusOwner::IDLE;
+                servoGapUntil = now + ArmParams::PHASE_GAP_MS;
+            }
+            return;
+        }
+
+        // IDLE: keep arm clock synced and wait out settle gap before giving bus to next servo
+        arm.syncClock(now);
+        if (static_cast<int32_t>(now - servoGapUntil) < 0) return;
+
+        if (armBusy)
+        {
+            servoOwner = ServoBusOwner::ARM;
+            arm.update(now);
+        }
+        else if (gripBusy)
+        {
+            servoOwner = ServoBusOwner::GRIPPER;
+            gripper.update(now);
+        }
+    }
 
     void logArmTelemetry(uint32_t now)
     {
@@ -488,7 +536,7 @@ void setup()
                   armCfg.bootAngles.shoulderDeg, armCfg.bootAngles.elbowDeg,
                   armCfg.bootSpeedDegPerSec, static_cast<unsigned>(armCfg.bootStaggerMs));
     const uint32_t armWaitStart = millis();
-    while (!arm.bootMoveDone() && (millis() - armWaitStart < 12000))
+    while (!arm.bootMoveDone() && (millis() - armWaitStart < 15000))
     {
         arm.update(millis());
         delay(10);
@@ -652,8 +700,7 @@ void loop()
     if (webReady) web.handleClient();
     const uint32_t now = millis();
 #ifdef ROVER_WEB_WITH_ARM
-    arm.update(now);          // never use delay() here: it would freeze both the web server and the servo stepping
-    gripper.update(now);
+    stepArmAndGripperPhased(now); // strict 1-servo-at-a-time phase arbiter (never overlap arm & gripper under 3 A limit)
     logArmTelemetry(now);
 #endif
 #ifdef ROVER_WEB_WITH_CHASSIS

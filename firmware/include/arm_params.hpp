@@ -67,6 +67,7 @@ namespace ArmParams
         float           bootSpeedDegPerSec;   // speed of the soft move from bootAngles to stowAngles
         uint16_t        bootStaggerMs;        // delay between the first pulse of each joint (limits the inrush current)
         float           bootServoMarginDeg;   // the first pulse must stay at least this far from either servo end
+        uint16_t        phaseGapMs = 180;     // settle pause between one servo finishing and the next servo starting (3A limit)
         ArmAngles       stowAngles;     // shoulder/elbow target after power-up and for stow()
         ArmAngles       carryAngles;    // shoulder/elbow for carry() (safe to drive)
         ArmAngles       rotateAngles;   // shoulder/elbow for rotatePos(): the ONLY pose the base may rotate in
@@ -127,9 +128,9 @@ namespace ArmParams
 #else
     constexpr bool BENCH = false;
 #endif
-    constexpr ArmJointParams BASE_JOINT_RAW     = BENCH ? ArmJointParams{ 19, 500, 2400, -90.0f, 90.0f, -30.0f,  30.0f,    0.0f, +1, 20.0f, 1.0f } : ArmJointParams{ 19, 500, 2400, -90.0f, 90.0f, -90.0f,  90.0f,    0.0f, +1, 60.0f, 1.0f };
-    constexpr ArmJointParams SHOULDER_JOINT_RAW = BENCH ? ArmJointParams{ 18, 500, 2400, -90.0f, 90.0f,  25.0f,  55.0f,  -80.0f, +1, 15.0f, 2.0f } : ArmJointParams{ 18, 500, 2400, -90.0f, 90.0f,  -5.0f,  85.0f,  -80.0f, +1, 40.0f, 2.0f };
-    constexpr ArmJointParams ELBOW_JOINT_RAW    = BENCH ? ArmJointParams{  4, 500, 2400, -90.0f, 90.0f, -30.0f,  30.0f,    0.0f, +1, 20.0f, 1.0f } : ArmJointParams{  4, 500, 2400, -90.0f, 90.0f, -90.0f,  90.0f,    0.0f, +1, 50.0f, 1.0f };
+    constexpr ArmJointParams BASE_JOINT_RAW     = BENCH ? ArmJointParams{ 19, 500, 2400, -90.0f, 90.0f, -30.0f,  30.0f,    0.0f, +1, 20.0f, 1.0f } : ArmJointParams{ 19, 500, 2400, -90.0f, 90.0f, -90.0f,  90.0f,    0.0f, +1, 45.0f, 1.0f };
+    constexpr ArmJointParams SHOULDER_JOINT_RAW = BENCH ? ArmJointParams{ 18, 500, 2400, -90.0f, 90.0f,  25.0f,  55.0f,  -80.0f, +1, 15.0f, 2.0f } : ArmJointParams{ 18, 500, 2400, -90.0f, 90.0f,  -5.0f,  85.0f,  -80.0f, +1, 25.0f, 2.0f };
+    constexpr ArmJointParams ELBOW_JOINT_RAW    = BENCH ? ArmJointParams{  4, 500, 2400, -90.0f, 90.0f, -30.0f,  30.0f,    0.0f, +1, 20.0f, 1.0f } : ArmJointParams{  4, 500, 2400, -90.0f, 90.0f, -90.0f,  90.0f,    0.0f, +1, 35.0f, 1.0f };
 
     // ---- REVERSE ALL SERVO DIRECTIONS (one switch) ------------------------------------------
     // true  : every joint turns the opposite way for the same joint angle. The servo angle is mirrored around the servo
@@ -163,13 +164,14 @@ namespace ArmParams
     constexpr float     BOOT_SERVO_MARGIN_DEG = 10.0f;             // guard: the first pulse must be >= 10 deg from a servo end
     constexpr float     BOOT_SPEED_DEG_S   = 10.0f;                // slow, gentle soft-start speed
     constexpr uint16_t  BOOT_STAGGER_MS    = 650;                  // wide stagger between joints' first pulses to limit inrush current
+    constexpr uint16_t  PHASE_GAP_MS       = 180;                  // idle settle gap between servo phases (stays under 3 A supply limit)
     constexpr ArmAngles CARRY_ANGLES   = BENCH ? ArmAngles{ 40.0f, 0.0f } : ArmAngles{ 60.0f, -30.0f };   // compact, safe to drive   TODO(mech)  (elbow = forearm angle from horizontal)
 
     // rotatePos: upper arm vertical, forearm folded back. Compact so the swept circle is small and
     // nothing hangs low. The base is ONLY allowed to rotate while the arm is in this pose.
     constexpr ArmAngles ROTATE_ANGLES  = BENCH ? ArmAngles{ 40.0f, 0.0f } : ArmAngles{ 85.0f, -30.0f };   // TODO(mech) check clearance on the real arm  (elbow = forearm angle from horizontal)
 
-    constexpr float CARTESIAN_SPEED_MM_PER_SEC = 50.0f;        // TODO(mech) tip speed for straight-line moves
+    constexpr float CARTESIAN_SPEED_MM_PER_SEC = 28.0f;        // gentle tip speed to keep dual-axis current draw low
 
     // =================================================================================
     //  PRESETS (reach + height -> shoulder/elbow angles by inverse kinematics)
@@ -221,6 +223,7 @@ namespace ArmParams
         c.bootSpeedDegPerSec = BOOT_SPEED_DEG_S;
         c.bootStaggerMs      = BOOT_STAGGER_MS;
         c.bootServoMarginDeg = BOOT_SERVO_MARGIN_DEG;
+        c.phaseGapMs         = PHASE_GAP_MS;
         c.stowAngles   = STOW_ANGLES;
         c.carryAngles  = CARRY_ANGLES;
         c.rotateAngles = ROTATE_ANGLES;

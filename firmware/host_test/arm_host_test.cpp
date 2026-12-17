@@ -599,6 +599,42 @@ static void test_absolute_elbow_and_tool_offset()
     CHECK(st == ArmStatus::OK && worst < 1.0f, "vertical move holds the reach (%.2f mm drift, status %d)", worst, (int)st);
 }
 
+static void test_phased_single_servo_scheduling()
+{
+    std::printf("[13] strict single-servo phasing (3 A current limit)\n");
+    Rig r;
+    // Joint move changing BOTH shoulder and elbow must move only one servo at a time with a settle gap.
+    CHECK(r.arm.moveShoulderElbowTo(40.0f, 60.0f) == ArmStatus::OK, "dual joint move accepted");
+    float prevSh = r.arm.jointAngle(ArmJoint::SHOULDER);
+    float prevEl = r.arm.jointAngle(ArmJoint::ELBOW);
+    bool overlap = false, pausedBetween = false;
+    int lastActive = -1, idleGapMs = 0;
+    r.run(20, [&]{
+        const float sh = r.arm.jointAngle(ArmJoint::SHOULDER);
+        const float el = r.arm.jointAngle(ArmJoint::ELBOW);
+        const bool dSh = std::fabs(sh - prevSh) > 1e-4f;
+        const bool dEl = std::fabs(el - prevEl) > 1e-4f;
+        if (dSh && dEl) overlap = true;
+        if (dSh || dEl)
+        {
+            const int cur = dSh ? 1 : 2;
+            if (lastActive != -1 && cur != lastActive && idleGapMs >= (int)r.cfg.phaseGapMs - 10)
+                pausedBetween = true;
+            lastActive = cur;
+            idleGapMs = 0;
+        }
+        else if (r.arm.isMoving())
+        {
+            idleGapMs += 10;
+        }
+        prevSh = sh; prevEl = el;
+    });
+    CHECK(!overlap, "shoulder and elbow never move on the same tick during joint/preset moves");
+    CHECK(pausedBetween, "phase settle gap (%u ms) observed between servos", (unsigned)r.cfg.phaseGapMs);
+    CHECK(near(r.arm.jointAngle(ArmJoint::SHOULDER), 40.0f, 0.01f) &&
+          near(r.arm.jointAngle(ArmJoint::ELBOW),    60.0f, 0.01f), "arrived at both joint targets");
+}
+
 int main()
 {
     test_rotation_is_gated();
@@ -613,6 +649,7 @@ int main()
     test_config_guard();
     test_gear_ratio_and_boot_zone();
     test_absolute_elbow_and_tool_offset();
+    test_phased_single_servo_scheduling();
     std::printf("\n%d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;
 }

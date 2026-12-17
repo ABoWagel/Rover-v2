@@ -121,6 +121,8 @@ class AutonomousMode
         bool        showModal = false;
         uint32_t    centeredSinceMs = 0;
         bool        centerHolding = false;
+        uint8_t     subPhase = 0;
+        uint32_t    servoSettleUntilMs = 0;
 
         void        enter(AutoState next, uint32_t nowMs);
         void        beginStraightDrive(float distanceM, float dirSign, float nominalSpeedMps, const AutonomousSensors& s);

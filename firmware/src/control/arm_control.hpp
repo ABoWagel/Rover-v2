@@ -6,7 +6,7 @@
 
 // Arm logic only. Three INDEPENDENT joints, each with its own target and its own speed limit:
 //   BASE (z-rotation)  - never touched by presets, stow() or carry()
-//   SHOULDER, ELBOW    - move together (arrive at the same time) for presets / reach-height moves
+//   SHOULDER, ELBOW    - run in sequential 1-servo-at-a-time phases for presets / reach-height / joint moves
 // Setting a new target never restarts or cancels the other joints, so phone sliders can
 // re-send values every few ms.
 //
@@ -95,6 +95,11 @@ class ArmControl
         uint32_t bootStartMs  = 0;
         static constexpr size_t BOOT_ORDER[3] = {2, 1, 0};   // ELBOW first, then shoulder, then base
 
+        // ---- phased single-servo scheduling (never run two joint servos simultaneously on joint moves) ----
+        int8_t   activeJoint      = -1;      // -1 = idle, 0 = BASE, 1 = SHOULDER, 2 = ELBOW
+        bool     phaseWaitActive  = false;
+        uint32_t phaseWaitUntilMs = 0;
+
         // ---- safe base rotation ----------------------------------------------------------
         enum class RotationPhase : uint8_t { IDLE, WAIT_ARM, ROTATING };
         RotationPhase        rotation  = RotationPhase::IDLE;
@@ -148,6 +153,8 @@ class ArmControl
 
         // Call every loop with the current time in ms.
         void update(uint32_t nowMs);
+        // Keeps the dt clock synced when an external coordinator (e.g. Gripper active) holds arm stepping.
+        void syncClock(uint32_t nowMs) { lastUpdateMs = nowMs; firstUpdate = false; }
 
         // ---- Angles (work without confirmed geometry) ------------------------------------
         // Returns OK, NOT_INITIALIZED or BASE_ROTATING (shoulder/elbow refused while the base turns).

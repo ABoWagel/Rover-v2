@@ -34,7 +34,7 @@ constexpr int   GRIPPER_OPEN_ANGLE       = 61;
 constexpr float GRIPPER_OPEN_WIDTH_MM    = 72.0f;   // CONFIRMED (CAD), pad to pad
 constexpr int   GRIPPER_CLOSED_ANGLE     = -9;    
 constexpr float GRIPPER_CLOSED_WIDTH_MM  = 46.0f;   // CONFIRMED (CAD), pad to pad (-8.6 deg crank)
-    constexpr uint16_t GRIPPER_STEP_DELAY_MS = 15;
+    constexpr uint16_t GRIPPER_STEP_DELAY_MS = 20;
 
     // Gripper servo pulse range (us). SG90/MG90S ~ 500-2400. Calibrate with the 'p' command of the bench tool.
     constexpr uint16_t GRIPPER_MIN_PULSE_US = 500;

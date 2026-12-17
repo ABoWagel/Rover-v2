@@ -126,6 +126,8 @@ void AutonomousMode::enter(AutoState next, uint32_t nowMs)
     state = next;
     stateStartMs = nowMs;
     centerHolding = false;
+    subPhase = 0;
+    servoSettleUntilMs = 0;
 }
 
 void AutonomousMode::resetVotes()
@@ -241,7 +243,6 @@ bool AutonomousMode::start(uint32_t nowMs, const AutonomousSensors& sensors, Aut
     refYawDeg = yawNowDeg(sensors);
 
     arm.carry();
-    gripper.open();
     chassis.setVelocity(0.0f, 0.0f);
     enter(AutoState::PREP_ARM, nowMs);
     return true;
@@ -266,9 +267,34 @@ void AutonomousMode::update(uint32_t nowMs, const AutonomousSensors& s)
     {
         case AutoState::PREP_ARM:
         {
-            const bool ready = (arm.bootMoveDone() && !arm.isMoving() && !gripper.isMoving()) ||
-                               (planB && elapsed >= PLANB_ARM_WAIT_MS);
-            if (ready)
+            if (subPhase == 0)
+            {
+                const bool armReady = (arm.bootMoveDone() && !arm.isMoving()) ||
+                                      (planB && elapsed >= PLANB_ARM_WAIT_MS);
+                if (armReady)
+                {
+                    if (!gripper.isMoving() && gripper.isOpen())
+                    {
+                        subPhase = 2;
+                    }
+                    else
+                    {
+                        servoSettleUntilMs = nowMs + ArmParams::PHASE_GAP_MS;
+                        subPhase = 1;
+                    }
+                }
+                break;
+            }
+            if (subPhase == 1)
+            {
+                if (static_cast<int32_t>(nowMs - servoSettleUntilMs) >= 0)
+                {
+                    gripper.open();
+                    subPhase = 2;
+                }
+                break;
+            }
+            if (!gripper.isMoving())
             {
                 const float approachM = std::max(0.0f,
                     (RoverParams::STAGE2_START_TO_ROW_MM +
@@ -423,7 +449,6 @@ void AutonomousMode::update(uint32_t nowMs, const AutonomousSensors& s)
                                 enter(AutoState::FAILED, nowMs);
                                 break;
                             }
-                            gripper.open();
                             enter(AutoState::BASE_TO_RIGHT, nowMs);
                         }
                         else
@@ -563,7 +588,6 @@ void AutonomousMode::update(uint32_t nowMs, const AutonomousSensors& s)
                         enter(AutoState::FAILED, nowMs);
                         break;
                     }
-                    gripper.open();
                     enter(AutoState::BASE_TO_RIGHT, nowMs);
                 }
                 else
@@ -580,7 +604,6 @@ void AutonomousMode::update(uint32_t nowMs, const AutonomousSensors& s)
                     enter(AutoState::FAILED, nowMs);
                     break;
                 }
-                gripper.open();
                 enter(AutoState::BASE_TO_RIGHT, nowMs);
             }
             break;
@@ -589,7 +612,34 @@ void AutonomousMode::update(uint32_t nowMs, const AutonomousSensors& s)
         case AutoState::BASE_TO_RIGHT:
         {
             chassis.setVelocity(0.0f, 0.0f);
-            if (!arm.isMoving() && !arm.isRotationPending() && !arm.isRotating() && !gripper.isMoving())
+            if (subPhase == 0)
+            {
+                if (!arm.isMoving() && !arm.isRotationPending() && !arm.isRotating())
+                {
+                    servoSettleUntilMs = nowMs + ArmParams::PHASE_GAP_MS;
+                    subPhase = 1;
+                }
+                break;
+            }
+            if (subPhase == 1)
+            {
+                if (static_cast<int32_t>(nowMs - servoSettleUntilMs) >= 0)
+                {
+                    gripper.open();
+                    subPhase = 2;
+                }
+                break;
+            }
+            if (subPhase == 2)
+            {
+                if (!gripper.isMoving())
+                {
+                    servoSettleUntilMs = nowMs + ArmParams::PHASE_GAP_MS;
+                    subPhase = 3;
+                }
+                break;
+            }
+            if (static_cast<int32_t>(nowMs - servoSettleUntilMs) >= 0)
             {
                 if (arm.moveToReachHeight(pickReachMm, PICK_APPROACH_Z_MM) != ArmStatus::OK)
                 {
@@ -617,7 +667,16 @@ void AutonomousMode::update(uint32_t nowMs, const AutonomousSensors& s)
 
         case AutoState::PICK_DESCEND:
         {
-            if (arm.armArrived())
+            if (subPhase == 0)
+            {
+                if (arm.armArrived())
+                {
+                    servoSettleUntilMs = nowMs + ArmParams::PHASE_GAP_MS;
+                    subPhase = 1;
+                }
+                break;
+            }
+            if (static_cast<int32_t>(nowMs - servoSettleUntilMs) >= 0)
             {
                 gripper.close();
                 enter(AutoState::PICK_GRASP, nowMs);
@@ -627,7 +686,16 @@ void AutonomousMode::update(uint32_t nowMs, const AutonomousSensors& s)
 
         case AutoState::PICK_GRASP:
         {
-            if (!gripper.isMoving())
+            if (subPhase == 0)
+            {
+                if (!gripper.isMoving())
+                {
+                    servoSettleUntilMs = nowMs + ArmParams::PHASE_GAP_MS;
+                    subPhase = 1;
+                }
+                break;
+            }
+            if (static_cast<int32_t>(nowMs - servoSettleUntilMs) >= 0)
             {
                 if (arm.moveVertical(PICK_LIFT_Z_MM) != ArmStatus::OK)
                 {
@@ -762,7 +830,16 @@ void AutonomousMode::update(uint32_t nowMs, const AutonomousSensors& s)
 
         case AutoState::PLACE_DESCEND:
         {
-            if (arm.armArrived())
+            if (subPhase == 0)
+            {
+                if (arm.armArrived())
+                {
+                    servoSettleUntilMs = nowMs + ArmParams::PHASE_GAP_MS;
+                    subPhase = 1;
+                }
+                break;
+            }
+            if (static_cast<int32_t>(nowMs - servoSettleUntilMs) >= 0)
             {
                 gripper.open();
                 enter(AutoState::PLACE_RELEASE, nowMs);
@@ -772,7 +849,16 @@ void AutonomousMode::update(uint32_t nowMs, const AutonomousSensors& s)
 
         case AutoState::PLACE_RELEASE:
         {
-            if (!gripper.isMoving())
+            if (subPhase == 0)
+            {
+                if (!gripper.isMoving())
+                {
+                    servoSettleUntilMs = nowMs + ArmParams::PHASE_GAP_MS;
+                    subPhase = 1;
+                }
+                break;
+            }
+            if (static_cast<int32_t>(nowMs - servoSettleUntilMs) >= 0)
             {
                 if (arm.moveVertical(PLACE_CLEAR_Z_MM) != ArmStatus::OK)
                 {
@@ -847,7 +933,6 @@ void AutonomousMode::advanceOrReturnToRed(uint32_t nowMs, const AutonomousSensor
             enter(AutoState::FAILED, nowMs);
             return;
         }
-        gripper.open();
         enter(AutoState::BASE_TO_RIGHT, nowMs);
     }
     else

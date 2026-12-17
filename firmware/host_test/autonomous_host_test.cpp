@@ -155,11 +155,30 @@ static void test_stage2_spot1_red()
     CHECK(r.autoMode.start(r.nowMs, s0), "start accepted");
 
     bool sawRed = false, sawGreen = false, sawBlue = false, sawReturn = false, sawHold3s = false;
+    bool servoOverlap = false;
     uint32_t holdLiftMs = 0;
     uint8_t maxSpotVisited = 1;
+    float prevB = r.arm.jointAngle(ArmJoint::BASE);
+    float prevS = r.arm.jointAngle(ArmJoint::SHOULDER);
+    float prevE = r.arm.jointAngle(ArmJoint::ELBOW);
+    int prevG = r.gripper.angle();
     for (int i = 0; i < 10000 && r.autoMode.isActive(); ++i)
     {
+        const bool wasCart = r.arm.isCartesianMoving();
         r.step(s0, spots);
+        const bool dB = std::fabs(r.arm.jointAngle(ArmJoint::BASE) - prevB) > 1e-4f;
+        const bool dS = std::fabs(r.arm.jointAngle(ArmJoint::SHOULDER) - prevS) > 1e-4f;
+        const bool dE = std::fabs(r.arm.jointAngle(ArmJoint::ELBOW) - prevE) > 1e-4f;
+        const bool dG = (r.gripper.angle() != prevG);
+        prevB = r.arm.jointAngle(ArmJoint::BASE);
+        prevS = r.arm.jointAngle(ArmJoint::SHOULDER);
+        prevE = r.arm.jointAngle(ArmJoint::ELBOW);
+        prevG = r.gripper.angle();
+        // Gripper/base never overlap any arm servo; outside Cartesian vertical lift/descend, at most 1 servo moves.
+        if (dG && (dB || dS || dE)) servoOverlap = true;
+        if (dB && (dS || dE || dG)) servoOverlap = true;
+        if (!wasCart && !r.arm.isCartesianMoving() && (int)dB + (int)dS + (int)dE + (int)dG > 1) servoOverlap = true;
+
         if (r.autoMode.shouldShowColorModal())
         {
             if (r.autoMode.detectedColor() == VisionColor::RED)   sawRed   = true;
@@ -171,6 +190,7 @@ static void test_stage2_spot1_red()
         if (r.autoMode.currentState() == AutoState::HOLD_PLACE_3S)    sawHold3s = true;
         if (r.autoMode.currentSpot() > maxSpotVisited) maxSpotVisited = r.autoMode.currentSpot();
     }
+    CHECK(!servoOverlap, "never ran two joint/base/gripper servos on the same tick");
     CHECK(r.autoMode.isComplete(), "completed cleanly (state=%s)", r.autoMode.stateName());
     CHECK(maxSpotVisited == 3, "scanned all 3 spots even when Spot 1 was RED (visited=%u)", maxSpotVisited);
     CHECK(sawRed && sawGreen && sawBlue && sawReturn, "displayed RED, GREEN, BLUE and returned to Spot 1");

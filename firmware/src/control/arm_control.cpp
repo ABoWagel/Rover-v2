@@ -202,6 +202,9 @@ bool ArmControl::init()
 
     rotation    = RotationPhase::IDLE;
     cart        = CartesianMove{};
+    activeJoint = -1;
+    phaseWaitActive = false;
+    phaseWaitUntilMs = 0;
     firstUpdate = true;
     initialized = true;
     return true;
@@ -286,9 +289,22 @@ void ArmControl::update(uint32_t nowMs)
         if (nowMs - bootStartMs < static_cast<uint32_t>(k) * cfg.bootStaggerMs) break;   // later joints wait too
         servo[i]->setAngle(servoAngleFor(i, current[i]));
         started[i] = true;
+        if (cfg.bootStaggerMs > 0 && cfg.phaseGapMs > 0)
+        {
+            phaseWaitActive  = true;
+            phaseWaitUntilMs = nowMs + cfg.phaseGapMs;
+        }
     }
 
-    // Sequential boot move: release the shoulder once the elbow has arrived (and both first pulses are out).
+    if (!bootPulsesSent()) return;   // wait until all boot pulses are staggered out before moving any servo
+
+    if (phaseWaitActive)
+    {
+        if (static_cast<int32_t>(nowMs - phaseWaitUntilMs) < 0) return;
+        phaseWaitActive = false;
+    }
+
+    // Sequential boot move: release the shoulder once the elbow has arrived (after phase settle).
     if (bootShoulderPending && started[1] && started[2] && !isMoving(ArmJoint::ELBOW))
     {
         bootShoulderPending = false;
@@ -302,20 +318,71 @@ void ArmControl::update(uint32_t nowMs)
         rotation = RotationPhase::ROTATING;
     }
 
-    for (size_t i = 0; i < 3; ++i)
+    if (!cart.active)
     {
-        if (!started[i]) continue;                    // first pulse not sent yet (soft start)
-        if (i > 0 && cart.active) continue;           // shoulder/elbow are driven by the straight-line move
+        // Strict single-servo phasing: only ONE joint moves at a time, with phaseGapMs settle between joints.
+        if (activeJoint >= 0 && current[activeJoint] == target[activeJoint])
+        {
+            activeJoint = -1;
+            if (cfg.phaseGapMs > 0)
+            {
+                phaseWaitActive  = true;
+                phaseWaitUntilMs = nowMs + cfg.phaseGapMs;
+                return;
+            }
+        }
 
-        const float diff = target[i] - current[i];
-        if (diff == 0.0f) continue;
+        if (activeJoint < 0)
+        {
+            if (rotation == RotationPhase::ROTATING && current[0] != target[0])
+            {
+                activeJoint = 0;
+            }
+            else if (current[1] != target[1] && current[2] != target[2])
+            {
+                // Boot stow moves elbow first; normal moves raise shoulder first when going up, else elbow first.
+                activeJoint = (!bootShoulderPending && target[1] > current[1]) ? 1 : 2;
+            }
+            else if (current[2] != target[2])
+            {
+                activeJoint = 2;
+            }
+            else if (current[1] != target[1])
+            {
+                activeJoint = 1;
+            }
+        }
 
-        const float step = speed[i] * dt;
-        current[i] = (std::fabs(diff) <= step) ? target[i] : current[i] + std::copysign(step, diff);
-        servo[i]->setAngle(servoAngleFor(i, current[i]));
+        if (activeJoint >= 0 && started[activeJoint])
+        {
+            const size_t i = static_cast<size_t>(activeJoint);
+            const float diff = target[i] - current[i];
+            const float step = speed[i] * dt;
+            current[i] = (std::fabs(diff) <= step) ? target[i] : current[i] + std::copysign(step, diff);
+            servo[i]->setAngle(servoAngleFor(i, current[i]));
+            if (current[i] == target[i])
+            {
+                activeJoint = -1;
+                const bool morePending = bootShoulderPending ||
+                                         (rotation == RotationPhase::WAIT_ARM && armAtRotatePose()) ||
+                                         (current[0] != target[0]) || (current[1] != target[1]) || (current[2] != target[2]);
+                if (morePending && cfg.phaseGapMs > 0)
+                {
+                    phaseWaitActive  = true;
+                    phaseWaitUntilMs = nowMs + cfg.phaseGapMs;
+                }
+            }
+        }
     }
-
-    cartesianStep(dt);
+    else
+    {
+        cartesianStep(dt);
+        if (!cart.active && cfg.phaseGapMs > 0)
+        {
+            phaseWaitActive  = true;
+            phaseWaitUntilMs = nowMs + cfg.phaseGapMs;
+        }
+    }
 
     if (rotation == RotationPhase::ROTATING && current[0] == target[0])
         rotation = RotationPhase::IDLE;
@@ -341,20 +408,8 @@ ArmStatus ArmControl::moveJointTo(ArmJoint joint, float angleDeg)
 void ArmControl::moveShoulderElbowRaw(float shoulderDeg, float elbowDeg)
 {
     cancelCartesian();
-
-    const float to[2] = { clampJoint(1, shoulderDeg), clampJoint(2, elbowDeg) };
-
-    // Slowest joint decides the duration; the other is slowed so both arrive together.
-    float T = 0.0f;
-    for (size_t k = 0; k < 2; ++k)
-        T = std::max(T, std::fabs(to[k] - current[k + 1]) / maxSpeed(k + 1));
-
-    for (size_t k = 0; k < 2; ++k)
-    {
-        const size_t i = k + 1;
-        const float  v = (T > MOVE_EPS) ? std::fabs(to[k] - current[i]) / T : maxSpeed(i);
-        setTarget(i, to[k], v);
-    }
+    setTarget(1, clampJoint(1, shoulderDeg), maxSpeed(1));
+    setTarget(2, clampJoint(2, elbowDeg),    maxSpeed(2));
 }
 
 ArmStatus ArmControl::moveShoulderElbowTo(float shoulderDeg, float elbowDeg)
@@ -650,6 +705,15 @@ ArmStatus ArmControl::startCartesian(float r1, float h1, float speedMmPerSec)
     cart.progress = 0.0f;
     cart.speed    = v;
 
+    if (activeJoint >= 0)
+    {
+        activeJoint = -1;
+        if (cfg.phaseGapMs > 0)
+        {
+            phaseWaitActive  = true;
+            phaseWaitUntilMs = lastUpdateMs + cfg.phaseGapMs;
+        }
+    }
     bootShoulderPending = false;
     target[1] = end.shoulderDeg;        // so isMoving()/armArrived() are true until the line is finished
     target[2] = end.elbowDeg;
@@ -746,6 +810,9 @@ void ArmControl::stop()
     bootShoulderPending = false;
     cart.active = false;
     rotation    = RotationPhase::IDLE;
+    activeJoint = -1;
+    phaseWaitActive = false;
+    phaseWaitUntilMs = 0;
     for (size_t i = 0; i < 3; ++i) target[i] = current[i];
 }
 
